@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -70,6 +70,8 @@ def _matches(
     if triggered and start:
         try:
             ts = datetime.fromisoformat(str(triggered).replace("Z", "+00:00"))
+            if ts.utcoffset() is None:
+                ts = ts.replace(tzinfo=timezone.utc)
             if ts < start:
                 return False
         except Exception:
@@ -77,6 +79,8 @@ def _matches(
     if triggered and end:
         try:
             ts = datetime.fromisoformat(str(triggered).replace("Z", "+00:00"))
+            if ts.utcoffset() is None:
+                ts = ts.replace(tzinfo=timezone.utc)
             if ts > end:
                 return False
         except Exception:
@@ -143,6 +147,8 @@ def list_incidents(
     end: datetime | None = Query(None),
     store: DashboardStore = Depends(get_store),
 ) -> dict[str, Any]:
+    if any(value is not None and value.utcoffset() is None for value in (start, end)):
+        raise api_error(422, "invalid_time_range", "Time bounds must include a timezone")
     items = store.list_incidents_joined()
     filtered = [
         i
@@ -253,7 +259,7 @@ async def stream_incidents(request: Request, store: DashboardStore = Depends(get
             if await request.is_disconnected():
                 break
             acks = get_acks()
-            items = [_list_item(i, acks) for i in store.list_incidents_joined()[:50]]
+            items = [_list_item(i, acks) for i in store.list_incidents_joined()]
             active = [i for i in items if i.get("lifecycle") in {"active", "investigating"}]
             payload = json.dumps({"active": len(active), "items": active[:20]})
             if payload != last:
@@ -323,7 +329,10 @@ def post_snooze(
     if not item:
         raise api_error(404, "not_found", "Report not found")
     key = str(item.get("incident_id") or item.get("id") or report_id)
-    minutes = int((body or {}).get("minutes") or 60)
+    try:
+        minutes = int((body or {}).get("minutes") or 60)
+    except (TypeError, ValueError, OverflowError):
+        raise api_error(422, "invalid_duration", "Minutes must be an integer")
     by = str((body or {}).get("acked_by") or "operator")
     try:
         row = snooze_incident(key, minutes=minutes, by=by)

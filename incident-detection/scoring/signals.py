@@ -354,7 +354,7 @@ def compute_signals(
         a = anomaly.anomaly_score.get(nid, 0.0)
         preceded = _temporally_preceded(nid, ig, anomaly, theta_fire)
         role = derive_role(
-            D, a, betweenness.get(nid, 0.0), in_inf, temporally_preceded=preceded
+            D, a, betweenness.get(nid, 0.0), in_inf, theta_low=anomaly.thresholds.theta_low, temporally_preceded=preceded
         )
         flags = {**t_flags, **p_flags}
         if preceded:

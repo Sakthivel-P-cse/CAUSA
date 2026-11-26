@@ -34,21 +34,36 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
       - id: pick
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "service=${{ inputs.service }}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          SVC=recommendation
+          SVC=""
+          if [ -z "${BEFORE_SHA:-}" ] || [[ "$BEFORE_SHA" =~ ^0+$ ]]; then
+            CHANGED=$(git diff-tree --root --no-commit-id --name-only -r HEAD)
+          else
+            CHANGED=$(git diff --name-only "$BEFORE_SHA" HEAD)
+          fi
           for s in recommendation payment cart checkout product-catalog; do
-            if git diff --name-only HEAD~1 HEAD | grep -E "(src/$s|demo-bugs/$s|cartservice)" >/dev/null 2>&1; then
+            SOURCE=$s
+            [ "$s" = cart ] && SOURCE=cartservice
+            if printf '%s\n' "$CHANGED" | grep -Eq "^(src/$SOURCE|demo-bugs/$s)/"; then
+              if [ -n "$SVC" ]; then
+                echo "::error::Multiple services changed; run separate service deployments"
+                exit 1
+              fi
               SVC=$s
-              [ "$s" = "cartservice" ] && SVC=cart
-              break
             fi
           done
+          if [ -z "$SVC" ]; then
+            echo "service=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ ! -f "demo-bugs/$SVC/Dockerfile" ] && [ ! -f "src/$SVC/Dockerfile" ]; then
             echo "::notice::Skipping automatic image build for $SVC (no Dockerfile build context)"
             echo "service=" >> "$GITHUB_OUTPUT"

@@ -167,7 +167,7 @@ class TelemetryReader:
         span_objs = telemetry.spans_as_trace_spans()
 
         # ── Service graph edges (+ call_type from spans) ──────────────
-        service_edges = self._prom.get_service_edges()
+        service_edges = self._prom.get_service_edges(at=window.end)
         stamp_service_edges(service_edges, span_objs)
         telemetry.service_edges = service_edges
         telemetry.references.append(
@@ -179,7 +179,7 @@ class TelemetryReader:
         )
 
         # ── Infra nodes + unified topology ────────────────────────────
-        telemetry.infra_nodes = self._prom.get_infra_nodes()
+        telemetry.infra_nodes = self._prom.get_infra_nodes(at=window.end)
         telemetry.edges = build_topology(service_edges, telemetry.infra_nodes)
         telemetry.references.append(
             TelemetryReference(

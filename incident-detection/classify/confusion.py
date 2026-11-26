@@ -56,7 +56,7 @@ class ConfusionMatrix:
         ]
         out = []
         for a, b in pairs:
-            count = self.matrix[a.value][b.value]
+            count = self.matrix.get(a.value, {}).get(b.value, 0)
             if count:
                 out.append((a.value, b.value, count))
         return out
