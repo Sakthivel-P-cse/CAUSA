@@ -18,7 +18,8 @@ def _parse_ts(value: Any) -> datetime | None:
     if not value:
         return None
     try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parsed if parsed.utcoffset() is not None else parsed.replace(tzinfo=timezone.utc)
     except Exception:
         return None
 
@@ -37,6 +38,9 @@ def get_stats(
     end: datetime | None = Query(None),
     store: DashboardStore = Depends(get_store),
 ) -> dict[str, Any]:
+    if any(value is not None and value.utcoffset() is None for value in (start, end)):
+        from dashboard.backend.errors import api_error
+        raise api_error(422, "invalid_time_range", "Time bounds must include a timezone")
     acks = get_acks()
     items = [merge_ack_fields(i, acks) for i in store.list_incidents_joined() if i.get("has_rca")]
     end_dt = end or datetime.now(timezone.utc)

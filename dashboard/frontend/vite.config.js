@@ -9,11 +9,11 @@ export default defineConfig({
   },
   server: {
     host: '0.0.0.0',
-    port: 5174,
+    port: Number(process.env.UI_PORT || 5174),
     strictPort: true,
     proxy: {
       '/api': {
-        target: 'http://localhost:8090',
+        target: `http://localhost:${process.env.API_PORT || 8090}`,
         changeOrigin: true,
       },
     },

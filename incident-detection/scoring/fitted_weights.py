@@ -114,6 +114,8 @@ def _parse_calibration_mapping(raw: dict) -> list[tuple[float, float]] | None:
     if max(calibrated) - min(calibrated) <= _CAL_CONSTANT_EPS:
         return None
     mapping.sort(key=lambda pair: pair[0])
+    if any(not 0 <= y <= 1 for _, y in mapping) or any(a[1] > b[1] for a, b in zip(mapping, mapping[1:])):
+        return None
     return mapping
 
 

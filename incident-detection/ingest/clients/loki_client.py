@@ -132,7 +132,7 @@ class LokiClient:
         pod = stream_labels.get("pod", "")
         job = stream_labels.get("job", "")
         raw = None
-        for key in ("service", "service_name", "app", "app_kubernetes_io_name", "job"):
+        for key in (*("service", "service_name", "app", "app_kubernetes_io_name", "job"), *_service_name_label_keys()):
             value = stream_labels.get(key)
             if value:
                 raw = str(value)

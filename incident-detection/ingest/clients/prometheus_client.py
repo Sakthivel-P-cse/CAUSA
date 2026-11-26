@@ -148,7 +148,7 @@ class PrometheusClient:
 
     # ── Service Dependency edges ──────────────────────────────────────
 
-    def get_service_edges(self, window: str = "5m") -> list[ServiceEdge]:
+    def get_service_edges(self, window: str = "5m", at: datetime | None = None) -> list[ServiceEdge]:
         """
         Build directed service call edges from Tempo service-graph metrics.
 
@@ -167,9 +167,9 @@ class PrometheusClient:
             f"(rate(traces_service_graph_request_server_seconds_bucket[{window}]))) * 1000"
         )
 
-        req_results = self._instant_safe(req_query)
-        err_results = self._instant_safe(err_query)
-        lat_results = self._instant_safe(lat_query)
+        req_results = self._instant_safe(req_query, at=at)
+        err_results = self._instant_safe(err_query, at=at)
+        lat_results = self._instant_safe(lat_query, at=at)
 
         err_map: dict[tuple[str, str], float] = {}
         for r in err_results:
@@ -204,7 +204,7 @@ class PrometheusClient:
 
     # ── Infrastructure nodes ──────────────────────────────────────────
 
-    def get_infra_nodes(self) -> list[InfraNode]:
+    def get_infra_nodes(self, at: datetime | None = None) -> list[InfraNode]:
         """
         Collect pod restart counts, node conditions, and node resource usage.
 
@@ -228,9 +228,12 @@ class PrometheusClient:
                     setattr(node, name, value)
             return node
 
+        def instant(query: str) -> list[dict[str, Any]]:
+            return self._instant_safe(query, at=at)
+
         # Pod → node assignment (the runs-on relationship's source).
         pod_host_map: dict[tuple[str, str], str] = {}
-        for r in self._instant_safe("kube_pod_info"):
+        for r in instant("kube_pod_info"):
             ns = r["metric"].get("namespace", "")
             pod = r["metric"].get("pod", "")
             host_node = r["metric"].get("node", "")
@@ -239,7 +242,7 @@ class PrometheusClient:
 
         # Pod restart counts
         restart_map: dict[tuple[str, str], int] = {}
-        for r in self._instant_safe(
+        for r in instant(
             "sum by (namespace, pod) (kube_pod_container_status_restarts_total)"
         ):
             ns = r["metric"].get("namespace", "")
@@ -248,20 +251,20 @@ class PrometheusClient:
                 restart_map[(ns, pod)] = int(float(r["value"][1]))
 
         # Pods (phase Running)
-        for r in self._instant_safe("kube_pod_status_phase{phase='Running'} == 1"):
+        for r in instant("kube_pod_status_phase{phase='Running'} == 1"):
             ns = r["metric"].get("namespace", "")
             pod = r["metric"].get("pod", "")
             if not pod:
                 continue
             upsert(
                 ("pod", ns, pod),
-                restart_count=restart_map.get((ns, pod), 0),
+                restart_count=restart_map.get((ns, pod)),
                 condition="Running",
                 host_node=pod_host_map.get((ns, pod)),
                 service_name=infer_service_name_from_pod(pod),
             )
 
-        ip_to_node, _ = self._node_ip_maps()
+        ip_to_node, _ = self._node_ip_maps(at=at)
 
         def node_key(metric: dict[str, Any]) -> str:
             # Prefer an explicit `node` label (relabeled node-exporter); else
@@ -274,19 +277,19 @@ class PrometheusClient:
             return ip_to_node.get(host, instance)
 
         # Node memory pressure condition
-        for r in self._instant_safe(
+        for r in instant(
             "kube_node_status_condition{condition='MemoryPressure',status='true'} == 1"
         ):
             upsert(("node", None, node_key(r["metric"])), condition="MemoryPressure")
 
         # Node CPU saturation (usage %)
-        for r in self._instant_safe(
+        for r in instant(
             "100 - (avg by (instance) (rate(node_cpu_seconds_total{mode='idle'}[2m])) * 100)"
         ):
             upsert(("node", None, node_key(r["metric"])), cpu_usage_pct=float(r["value"][1]))
 
         # Node memory usage %
-        for r in self._instant_safe(
+        for r in instant(
             "(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100"
         ):
             upsert(("node", None, node_key(r["metric"])), memory_usage_pct=float(r["value"][1]))
@@ -420,7 +423,7 @@ class PrometheusClient:
     # anomaly contract's METRICS rather than introducing node-specific ones, so
     # baselines, dev_vector, and the max-composite all work unchanged.
 
-    def _node_ip_maps(self) -> tuple[dict[str, str], dict[str, str]]:
+    def _node_ip_maps(self, at: datetime | None = None) -> tuple[dict[str, str], dict[str, str]]:
         """(internal_ip → node name, node name → internal_ip) from kube_node_info.
 
         node-exporter series key on `instance` (typically IP:port) while pod
@@ -429,18 +432,19 @@ class PrometheusClient:
         identifier; without it the same physical node yields two un-mergeable
         keys and the saturated node is orphaned from its condition row (#7).
         """
-        if self._node_ip_cache is not None:
+        if at is None and self._node_ip_cache is not None:
             return self._node_ip_cache
         ip_to_node: dict[str, str] = {}
         node_to_ip: dict[str, str] = {}
-        for r in self._instant_safe("kube_node_info"):
+        for r in self._instant_safe("kube_node_info", at=at):
             node = r["metric"].get("node", "")
             ip = r["metric"].get("internal_ip", "")
             if node and ip:
                 ip_to_node[ip] = node
                 node_to_ip.setdefault(node, ip)
-        self._node_ip_cache = (ip_to_node, node_to_ip)
-        return self._node_ip_cache
+        if at is None and ip_to_node:
+            self._node_ip_cache = (ip_to_node, node_to_ip)
+        return ip_to_node, node_to_ip
 
     def _node_series(
         self, expr: str, node: str, start: datetime, end: datetime, step: str

@@ -165,7 +165,9 @@ class TypedPlanSpec:
         try:
             exp = datetime.fromisoformat(self.expires_at.replace("Z", "+00:00"))
         except ValueError:
-            return False
+            return True
+        if exp.tzinfo is None:
+            return True
         return (now or _utcnow()) > exp
 
 

@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field, field_validator
 
 from dashboard.backend.dependencies import get_store
@@ -89,7 +89,7 @@ def list_plans(
     status: str | None = None,
     fault_class: str | None = None,
     incident_id: str | None = None,
-    limit: int = 100,
+    limit: int = Query(100, ge=1),
     rem: RemediationStore = Depends(get_rem_store),
 ) -> dict[str, Any]:
     items = rem.list_plans(

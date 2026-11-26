@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0 --port 5174 --strictPort",
+    "dev": "vite --host 0.0.0.0 --strictPort",
     "build": "vite build",
     "preview": "vite preview",
     "lint": "eslint . --max-warnings 0",

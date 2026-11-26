@@ -294,9 +294,9 @@ class TelemetryAdapter:
         runs-on edges. When a `window` is given, edge call_type is derived from
         that window's spans; otherwise service edges default to sync.
         """
-        service_edges = self._prom.get_service_edges()
+        service_edges = self._prom.get_service_edges(at=window.end if window else None)
         if window is not None:
             spans = [e.span for e in self.traces(window, service=service)]
             stamp_service_edges(service_edges, spans)
-        infra_nodes = self._prom.get_infra_nodes()
+        infra_nodes = self._prom.get_infra_nodes(at=window.end if window else None)
         return build_topology(service_edges, infra_nodes)

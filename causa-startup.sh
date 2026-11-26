@@ -59,13 +59,16 @@ ensure_kind() {
 
 ensure_stack() {
   if kubectl --context "${CONTEXT}" -n prometheus get svc prometheus &>/dev/null \
-    && kubectl --context "${CONTEXT}" -n otel-agent get ds otel-agent &>/dev/null; then
+    && kubectl --context "${CONTEXT}" -n otel-agent get ds otel-agent &>/dev/null \
+    && kubectl --context "${CONTEXT}" -n loki get svc loki &>/dev/null \
+    && kubectl --context "${CONTEXT}" -n tempo get svc tempo &>/dev/null \
+    && kubectl --context "${CONTEXT}" -n postgres get svc postgres &>/dev/null; then
     log "Causa observability stack already present"
     return 0
   fi
   log "Deploying Causa observability stack (dev)"
   need helm
-  "${ID_ROOT}/scripts/deploy.sh" dev
+  "${ID_ROOT}/scripts/deploy.sh" dev --context "${CONTEXT}"
 }
 
 free_port() {
@@ -155,6 +158,7 @@ start_ui() {
   ensure_frontend_deps
   setsid bash -c "
     cd '${FE}'
+    export API_PORT='${API_PORT}' UI_PORT='${UI_PORT}'
     exec npm run dev
   " </dev/null >"${LOG_DIR}/ui.log" 2>&1 &
   echo $! >"${PID_DIR}/ui.pid"

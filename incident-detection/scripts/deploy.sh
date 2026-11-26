@@ -50,6 +50,7 @@ MANIFESTS_DIR="${ROOT_DIR}/manifests"
 
 ENV="dev"
 STAGE2_PROFILE="${STAGE2_PROFILE:-real}"
+DEPLOY_CONTEXT=""
 
 if [[ $# -gt 0 && "$1" != --* ]]; then
   ENV="$1"
@@ -58,6 +59,11 @@ fi
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --context)
+      [[ $# -ge 2 && -n "$2" ]] || { echo "ERROR: --context requires a value."; exit 1; }
+      DEPLOY_CONTEXT="$2"
+      shift 2
+      ;;
     --stage2)
       if [[ $# -lt 2 ]]; then
         echo "ERROR: --stage2 requires 'real' or 'mock'."
@@ -88,6 +94,11 @@ fi
 if [[ "${STAGE2_PROFILE}" == "mock" && "${ENV}" != "dev" ]]; then
   echo "ERROR: the Stage-2 mock is an explicit development-only profile."
   exit 1
+fi
+
+if [[ -n "${DEPLOY_CONTEXT}" ]]; then
+  export HELM_KUBECONTEXT="${DEPLOY_CONTEXT}"
+  kubectl() { command kubectl --context "${DEPLOY_CONTEXT}" "$@"; }
 fi
 
 VALUES_FILE="values-${ENV}.yaml"
@@ -126,7 +137,7 @@ if ! kubectl cluster-info --request-timeout=5s &>/dev/null; then
   echo "  • Test manually: kubectl cluster-info"
   exit 1
 fi
-echo "  ✓ Cluster is reachable: $(kubectl config current-context)"
+echo "  ✓ Cluster is reachable: ${DEPLOY_CONTEXT:-$(kubectl config current-context)}"
 echo ""
 
 # ── Step 0c: Production pre-flight checks ─────────────────
