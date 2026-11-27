@@ -24,8 +24,6 @@ Causa is an observability-driven root-cause analysis system for Kubernetes micro
 | Remediation | Typed proposals, operator approval, and a worker execution path with safety gates. |
 | Evaluation and demos | Golden fixtures, evaluation tooling, an OpenTelemetry demo, and fault examples. |
 
-**Dashboard preview:** TODO: capture a current screenshot and add it as `assets/screenshot.png`.
-
 ---
 
 ## 🧭 How it works
@@ -247,18 +245,18 @@ Dockerfiles exist for the [dashboard](dashboard/Dockerfile), [ingestion](inciden
 - Telemetry signals remain distinct, with shared contracts between ingestion, RCA, and downstream components.
 - Approval and worker execution are separate; automatic execution requires explicit configuration and calibration gates.
 - Fixture evaluation is a smoke check, not proof of production accuracy. Production readiness requires representative labeled incidents and disjoint calibration and holdout sets.
-- The checked-in environment example needs the merge-marker correction described above. Cluster access, secrets, persistence, network restrictions, and operational drills require local setup.
+- Cluster access, secrets, persistence, network restrictions, and operational drills require local setup.
 
-## 🗺️ Roadmap
+## 🗺️ Production readiness
 
-The documented production path includes a versioned labeled corpus, calibration and holdout evaluation, published quality measures, and operational drills. See [production readiness](docs/production-readiness.md) for the gates. TODO: identify a separately maintained feature roadmap.
+Production readiness depends on a versioned labeled corpus, separate calibration and holdout evaluation, published quality measures, and operational drills. See [production readiness](docs/production-readiness.md) for the complete gates; this repository does not maintain a separate feature roadmap.
 
 ## 🤝 Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for contract, remediation safety, and verification expectations. Report security concerns as described in [SECURITY.md](SECURITY.md).
+Keep shared contracts and remediation safety gates intact, and run the relevant checks described above for changes. Report security concerns as described in [SECURITY.md](SECURITY.md).
 
 ## 📄 License & acknowledgements
 
-**License:** TODO: no license file or declaration was identified in the repository; confirm terms with the maintainers before reuse.
+No license file or license declaration is present in this repository, so reuse terms are unspecified. Contact the maintainers before redistributing or incorporating this code.
 
 Causa integrates with the open-source projects named in the tech stack and uses the OpenTelemetry demo for its local scenario. See their respective project documentation for their own licenses and credits.
