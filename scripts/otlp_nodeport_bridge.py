@@ -36,8 +36,17 @@ def handle(client, target):
         except Exception:
             pass
         return
-    for a, b in ((client, upstream), (upstream, client)):
-        threading.Thread(target=pipe, args=(a, b), daemon=True).start()
+    upstream.settimeout(None)
+    threads = [
+        threading.Thread(target=pipe, args=(a, b), daemon=True)
+        for a, b in ((client, upstream), (upstream, client))
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    client.close()
+    upstream.close()
 
 def listen(port, target):
     s = socket.socket()
