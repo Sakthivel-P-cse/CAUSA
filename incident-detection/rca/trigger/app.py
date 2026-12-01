@@ -11,13 +11,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ingest.trigger.webhook import monitored_alerts
 from rca.orchestrator import RCAOrchestrator
-from rca.store import RCAStore
+from rca.store import TRIGGERS_ABANDONED, RCAStore
+from runtime.metrics import Counter, exposition
 
 logger = logging.getLogger(__name__)
 
 _MAX_BODY = int(os.getenv("TRIGGER_MAX_BODY_BYTES", str(1024 * 1024)))
-incident_not_opened_via_ingest_total = 0
-rca_process_failures_total = 0
+NOT_OPENED = Counter("incident_not_opened_via_ingest_total")
+PROCESS_FAILURES = Counter("rca_process_failures_total")
+COUNTERS = [NOT_OPENED, PROCESS_FAILURES, TRIGGERS_ABANDONED]
 
 
 class Dispatcher:
@@ -37,17 +39,16 @@ class Dispatcher:
             return False
 
     def _run(self) -> None:
-        global incident_not_opened_via_ingest_total, rca_process_failures_total
         while True:
             try:
                 if not self.orchestrator.store.process_trigger(self.orchestrator.process):
                     time.sleep(1)
             except LookupError:
-                incident_not_opened_via_ingest_total += 1
+                NOT_OPENED.inc()
                 logger.exception("RCA incident not opened via ingest; retrying")
                 time.sleep(5)
             except Exception:
-                rca_process_failures_total += 1
+                PROCESS_FAILURES.inc()
                 logger.exception("RCA trigger processing failed; retrying")
                 time.sleep(5)
 
@@ -80,17 +81,11 @@ class TriggerHandler(BaseHTTPRequestHandler):
                 200,
                 {
                     "status": "ok",
-                    "incident_not_opened_via_ingest_total": incident_not_opened_via_ingest_total,
-                    "rca_process_failures_total": rca_process_failures_total,
+                    **{c.name: c.value for c in COUNTERS},
                 },
             )
         elif path == "/metrics":
-            body = (
-                f"# TYPE incident_not_opened_via_ingest_total counter\n"
-                f"incident_not_opened_via_ingest_total {incident_not_opened_via_ingest_total}\n"
-                f"# TYPE rca_process_failures_total counter\n"
-                f"rca_process_failures_total {rca_process_failures_total}\n"
-            ).encode()
+            body = exposition(COUNTERS)
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; version=0.0.4")
             self.send_header("Content-Length", str(len(body)))
