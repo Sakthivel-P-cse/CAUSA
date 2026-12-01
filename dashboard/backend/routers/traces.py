@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query
 
 from dashboard.backend.dependencies import get_tempo
-from dashboard.backend.errors import api_error, raise_upstream_error
+from dashboard.backend.errors import api_error, check_time_range, raise_upstream_error
 
 router = APIRouter()
 
@@ -21,8 +21,9 @@ def search_traces(
     end: datetime | None = Query(None),
     tempo=Depends(get_tempo),
 ) -> list[str]:
-    if start is not None and end is not None and start > end:
-        raise api_error(422, "invalid_time_range", "Start time must not be after end time")
+    if (start is None) != (end is None):
+        raise api_error(422, "invalid_time_range", "Start and end must be supplied together")
+    check_time_range(start, end)
     try:
         if start is not None and end is not None:
             if error_only:
@@ -50,6 +51,8 @@ def search_traces(
 def get_trace(trace_id: str, tempo=Depends(get_tempo)) -> dict[str, Any]:
     try:
         spans = tempo.get_trace(trace_id)
+    except ValueError as exc:
+        raise api_error(422, "invalid_trace_id", str(exc)) from exc
     except Exception as exc:
         raise_upstream_error("tempo", "get trace", exc, not_found=True)
     return {
