@@ -66,9 +66,6 @@ class DashboardStore:
     def __init__(self) -> None:
         self._dsn = dsn_from_env()
         self._use_pg = bool(self._dsn)
-        self._incidents_cache: list[dict[str, Any]] | None = None
-        self._reports_cache: list[dict[str, Any]] | None = None
-        self._remediation_cache: dict[str, Any] | None = None
 
     def close(self) -> None:
         pass
@@ -79,22 +76,14 @@ class DashboardStore:
         return psycopg.connect(self._dsn, autocommit=True)
 
     def _file_incidents(self) -> list[dict[str, Any]]:
-        if self._incidents_cache is not None:
-            return self._incidents_cache
         data = _load_json(outputs_dir() / "incidents.json") or []
-        self._incidents_cache = data if isinstance(data, list) else []
-        return self._incidents_cache
+        return data if isinstance(data, list) else []
 
     def _file_reports(self) -> list[dict[str, Any]]:
-        if self._reports_cache is not None:
-            return self._reports_cache
         data = _load_json(outputs_dir() / "rca_reports.json") or []
-        self._reports_cache = data if isinstance(data, list) else []
-        return self._reports_cache
+        return data if isinstance(data, list) else []
 
     def load_remediation_index(self) -> dict[str, Any]:
-        if self._remediation_cache is not None:
-            return self._remediation_cache
         out: dict[str, Any] = {}
         for name in ("c/classify_remediation_live.json", "c/nim_classify_remediation.json"):
             data = _load_json(outputs_dir() / name)
@@ -110,7 +99,6 @@ class DashboardStore:
                 for row in data:
                     if isinstance(row, dict) and row.get("incident_id"):
                         out[str(row["incident_id"])] = row
-        self._remediation_cache = out
         return out
 
     def list_incidents_joined(self) -> list[dict[str, Any]]:
