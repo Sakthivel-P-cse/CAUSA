@@ -17,6 +17,7 @@ Hardening vs the previous version:
 from __future__ import annotations
 
 import logging
+import math
 import re
 from datetime import datetime
 from typing import Any
@@ -29,16 +30,21 @@ from ..service_scope import infer_service_name_from_pod
 logger = logging.getLogger(__name__)
 
 
+def _finite(raw: Any) -> float | None:
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) else None
+
+
 def _series_points(values: list[list[Any]]) -> list[list[float]]:
-    """Prometheus range `values` → [[ts, val]], dropping NaN samples."""
+    """Prometheus range `values` → [[ts, val]], dropping NaN/Inf samples."""
     out: list[list[float]] = []
     for v in values:
-        if v[1] == "NaN":
-            continue
-        try:
-            out.append([float(v[0]), float(v[1])])
-        except (TypeError, ValueError):
-            continue
+        ts, value = _finite(v[0]), _finite(v[1])
+        if ts is not None and value is not None:
+            out.append([ts, value])
     return out
 
 
@@ -125,7 +131,8 @@ class PrometheusClient:
         """Pull the float value from a single-element instant result."""
         if not result:
             return default
-        return float(result[0]["value"][1])
+        value = _finite(result[0]["value"][1])
+        return default if value is None else value
 
     # ── Label-value escaping (audit M11) ──────────────────────────────
     #
@@ -174,12 +181,12 @@ class PrometheusClient:
         err_map: dict[tuple[str, str], float] = {}
         for r in err_results:
             key = (r["metric"].get("client", ""), r["metric"].get("server", ""))
-            err_map[key] = float(r["value"][1])
+            err_map[key] = _finite(r["value"][1]) or 0.0
 
         lat_map: dict[tuple[str, str], float] = {}
         for r in lat_results:
             key = (r["metric"].get("client", ""), r["metric"].get("server", ""))
-            lat_map[key] = float(r["value"][1])
+            lat_map[key] = _finite(r["value"][1]) or 0.0
 
         edges: list[ServiceEdge] = []
         for r in req_results:
@@ -187,7 +194,7 @@ class PrometheusClient:
             callee = r["metric"].get("server", "unknown")
             if not caller or not callee:
                 continue
-            req_rate = float(r["value"][1])
+            req_rate = _finite(r["value"][1]) or 0.0
             err_rate_abs = err_map.get((caller, callee), 0.0)
             err_rate_pct = (err_rate_abs / req_rate) if req_rate > 0 else 0.0
             latency = lat_map.get((caller, callee), 0.0)
@@ -248,7 +255,7 @@ class PrometheusClient:
             ns = r["metric"].get("namespace", "")
             pod = r["metric"].get("pod", "")
             if pod:
-                restart_map[(ns, pod)] = int(float(r["value"][1]))
+                restart_map[(ns, pod)] = int(_finite(r["value"][1]) or 0)
 
         # Pods (phase Running)
         for r in instant("kube_pod_status_phase{phase='Running'} == 1"):
@@ -286,13 +293,13 @@ class PrometheusClient:
         for r in instant(
             "100 - (avg by (instance) (rate(node_cpu_seconds_total{mode='idle'}[2m])) * 100)"
         ):
-            upsert(("node", None, node_key(r["metric"])), cpu_usage_pct=float(r["value"][1]))
+            upsert(("node", None, node_key(r["metric"])), cpu_usage_pct=_finite(r["value"][1]) or 0.0)
 
         # Node memory usage %
         for r in instant(
             "(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100"
         ):
-            upsert(("node", None, node_key(r["metric"])), memory_usage_pct=float(r["value"][1]))
+            upsert(("node", None, node_key(r["metric"])), memory_usage_pct=_finite(r["value"][1]) or 0.0)
 
         nodes = list(merged.values())
         logger.info("Fetched %d infra nodes", len(nodes))
