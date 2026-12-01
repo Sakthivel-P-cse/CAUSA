@@ -48,8 +48,9 @@ def dsn_from_env() -> str:
 class IncidentStore:
     """Thin writer for the ingestion-owned incident/ground-truth tables."""
 
-    def __init__(self, dsn: str | None = None):
+    def __init__(self, dsn: str | None = None, *, max_attempts: int | None = None):
         self._dsn = dsn or dsn_from_env()
+        self._max_attempts = max_attempts or int(os.getenv("TRIGGER_MAX_ATTEMPTS", "10"))
 
     def _connect(self):
         try:
@@ -72,25 +73,62 @@ class IncidentStore:
     def claim_webhook(self):
         # Keep the row lock until processing finishes; a crashed worker releases it.
         with self._connect() as conn:
+            row_id = None
+            try:
+                with conn.transaction():
+                    # Preserve firing/resolved order across concurrent worker processes.
+                    if not conn.execute(
+                        "SELECT pg_try_advisory_xact_lock(hashtext('causa.trigger_webhooks'))"
+                    ).fetchone()[0]:
+                        yield None
+                        return
+                    row = conn.execute(
+                        "SELECT id, payload FROM trigger_webhooks ORDER BY id "
+                        "FOR UPDATE SKIP LOCKED LIMIT 1"
+                    ).fetchone()
+                    if not row:
+                        yield None
+                        return
+                    row_id = row[0]
+                    payload = row[1]
+                    if isinstance(payload, (str, bytes, bytearray)):
+                        payload = json.loads(payload)
+                    yield payload
+                    conn.execute("DELETE FROM trigger_webhooks WHERE id=%s", (row_id,))
+            except Exception as exc:
+                if row_id is not None:
+                    self._record_webhook_failure(conn, row_id, exc)
+                raise
+
+    def _record_webhook_failure(self, conn, row_id: int, exc: Exception) -> None:
+        try:
+            attempts = conn.execute(
+                "UPDATE trigger_webhooks SET attempts = attempts + 1, last_error = %s "
+                "WHERE id = %s RETURNING attempts",
+                (str(exc)[:1000], row_id),
+            ).fetchone()[0]
+            if attempts < self._max_attempts:
+                return
             with conn.transaction():
-                # Preserve firing/resolved order across concurrent worker processes.
-                if not conn.execute(
-                    "SELECT pg_try_advisory_xact_lock(hashtext('causa.trigger_webhooks'))"
-                ).fetchone()[0]:
-                    yield None
-                    return
-                row = conn.execute(
-                    "SELECT id, payload FROM trigger_webhooks ORDER BY id "
-                    "FOR UPDATE SKIP LOCKED LIMIT 1"
-                ).fetchone()
-                if not row:
-                    yield None
-                    return
-                payload = row[1]
-                if isinstance(payload, (str, bytes, bytearray)):
-                    payload = json.loads(payload)
-                yield payload
-                conn.execute("DELETE FROM trigger_webhooks WHERE id=%s", (row[0],))
+                conn.execute(
+                    "WITH moved AS (DELETE FROM trigger_webhooks WHERE id = %s "
+                    "RETURNING id, payload, attempts, last_error, created_at) "
+                    "INSERT INTO trigger_webhooks_dead (id, payload, attempts, last_error, created_at) "
+                    "SELECT id, payload, attempts, last_error, created_at FROM moved",
+                    (row_id,),
+                )
+            logger.error("Webhook %s dead-lettered after %d attempts: %s", row_id, attempts, exc)
+        except Exception:
+            logger.exception("Could not record failure for webhook %s", row_id)
+
+    def backlog_stats(self, max_outbox_attempts: int = 20) -> dict[str, int]:
+        with self._connect() as conn:
+            dead, abandoned = conn.execute(
+                "SELECT (SELECT count(*) FROM trigger_webhooks_dead), "
+                "(SELECT count(*) FROM stage2_outbox WHERE sent_at IS NULL AND attempts >= %s)",
+                (max_outbox_attempts,),
+            ).fetchone()
+        return {"webhooks_dead": int(dead), "outbox_abandoned": int(abandoned)}
 
     # ── incidents (window state) ──────────────────────────────────────
 
