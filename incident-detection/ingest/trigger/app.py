@@ -36,6 +36,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from runtime.metrics import Counter, exposition
+
 from ..reader import TelemetryReader
 from .state import IncidentStore
 from .webhook import Alert, monitored_alerts, parse_alerts, scoped_forward_payload
@@ -52,11 +54,12 @@ _FORWARD_RETRIES = int(os.getenv("STAGE2_FORWARD_RETRIES", "3"))
 _FORWARD_TIMEOUT = float(os.getenv("STAGE2_FORWARD_TIMEOUT", "5.0"))
 _OUTBOX_INTERVAL = float(os.getenv("STAGE2_OUTBOX_INTERVAL", "30"))
 
-ingest_snapshot_failed_total = 0
-ingest_queue_full_total = 0
-ingest_outbox_enqueued_total = 0
-ingest_outbox_sent_total = 0
-ingest_outbox_lost_total = 0
+SNAPSHOT_FAILED = Counter("ingest_snapshot_failed_total")
+QUEUE_FULL = Counter("ingest_queue_full_total")
+OUTBOX_ENQUEUED = Counter("ingest_outbox_enqueued_total")
+OUTBOX_SENT = Counter("ingest_outbox_sent_total")
+OUTBOX_LOST = Counter("ingest_outbox_lost_total")
+COUNTERS = [SNAPSHOT_FAILED, QUEUE_FULL, OUTBOX_ENQUEUED, OUTBOX_SENT, OUTBOX_LOST]
 
 
 def _default_reader_factory() -> TelemetryReader:
@@ -168,7 +171,6 @@ class Dispatcher:
             raise RuntimeError("one or more alerts failed to process")
 
     def _open(self, alert: Alert) -> bool:
-        global ingest_snapshot_failed_total
         around = alert.starts_at or datetime.now(timezone.utc)
         window_start = around - timedelta(minutes=_LOOKBACK_MIN)
         window_end = around + timedelta(minutes=1)
@@ -184,24 +186,26 @@ class Dispatcher:
         alert_meta = {k: v for k, v in alert_meta.items() if v}
         try:
             reader = self.reader_factory()
-            telem = reader.read_incident_window(
-                incident_id=alert.incident_id,
-                alerted_service=alert.service or "unknown",
-                around=around,
-                lookback_minutes=_LOOKBACK_MIN,
-                namespace=alert.namespace or _NAMESPACE,
-            )
+            try:
+                telem = reader.read_incident_window(
+                    incident_id=alert.incident_id,
+                    alerted_service=alert.service or "unknown",
+                    around=around,
+                    lookback_minutes=_LOOKBACK_MIN,
+                    namespace=alert.namespace or _NAMESPACE,
+                )
+            finally:
+                reader.close()
             trace_id = telem.trace_id
             refs = telem.to_summary()
-            reader.close()
         except Exception as exc:
-            ingest_snapshot_failed_total += 1
+            failed_total = SNAPSHOT_FAILED.inc()
             snapshot_status = "failed"
             logger.error(
                 "Window snapshot failed for %s: %s (snapshot_failed_total=%d)",
                 alert.incident_id,
                 exc,
-                ingest_snapshot_failed_total,
+                failed_total,
             )
             self.store.open_incident(
                 incident_id=alert.incident_id,
@@ -237,7 +241,6 @@ class Dispatcher:
         return True
 
     def _forward_with_retry(self, payload: dict) -> None:
-        global ingest_outbox_enqueued_total, ingest_outbox_lost_total
         if not self.forward_url:
             return
         import httpx
@@ -262,14 +265,13 @@ class Dispatcher:
                     time.sleep(min(2 ** attempt, 8))
         try:
             self.store.enqueue_outbox(payload, last_error=last_error)
-            ingest_outbox_enqueued_total += 1
+            OUTBOX_ENQUEUED.inc()
         except Exception:
-            ingest_outbox_lost_total += 1
+            OUTBOX_LOST.inc()
             logger.exception("Failed to buffer Stage-2 forward to outbox; webhook will retry")
             raise
 
     def _drain_outbox_loop(self) -> None:
-        global ingest_outbox_sent_total
         import httpx
 
         while True:
@@ -288,10 +290,13 @@ class Dispatcher:
                     )
                     resp.raise_for_status()
                     self.store.mark_outbox_sent(row["id"])
-                    ingest_outbox_sent_total += 1
+                    OUTBOX_SENT.inc()
                     logger.info("Drained outbox row %s to Stage-2", row["id"])
                 except Exception as exc:
-                    self.store.bump_outbox_attempt(row["id"], str(exc))
+                    try:
+                        self.store.bump_outbox_attempt(row["id"], str(exc))
+                    except Exception:
+                        logger.exception("Outbox attempt bump failed for row %s", row["id"])
 
 
 class TriggerHandler(BaseHTTPRequestHandler):
@@ -323,26 +328,19 @@ class TriggerHandler(BaseHTTPRequestHandler):
                 200,
                 {
                     "status": "ok",
-                    "ingest_snapshot_failed_total": ingest_snapshot_failed_total,
-                    "ingest_queue_full_total": ingest_queue_full_total,
-                    "ingest_outbox_enqueued_total": ingest_outbox_enqueued_total,
-                    "ingest_outbox_sent_total": ingest_outbox_sent_total,
-                    "ingest_outbox_lost_total": ingest_outbox_lost_total,
+                    **{c.name: c.value for c in COUNTERS},
                 },
             )
         elif path == "/metrics":
-            body = (
-                f"# TYPE ingest_snapshot_failed_total counter\n"
-                f"ingest_snapshot_failed_total {ingest_snapshot_failed_total}\n"
-                f"# TYPE ingest_queue_full_total counter\n"
-                f"ingest_queue_full_total {ingest_queue_full_total}\n"
-                f"# TYPE ingest_outbox_enqueued_total counter\n"
-                f"ingest_outbox_enqueued_total {ingest_outbox_enqueued_total}\n"
-                f"# TYPE ingest_outbox_sent_total counter\n"
-                f"ingest_outbox_sent_total {ingest_outbox_sent_total}\n"
-                f"# TYPE ingest_outbox_lost_total counter\n"
-                f"ingest_outbox_lost_total {ingest_outbox_lost_total}\n"
-            ).encode()
+            try:
+                gauges = {
+                    f"ingest_{name}": value
+                    for name, value in self.dispatcher.store.backlog_stats().items()
+                }
+            except Exception:
+                logger.exception("backlog stats unavailable")
+                gauges = {}
+            body = exposition(COUNTERS, gauges)
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; version=0.0.4")
             self.send_header("Content-Length", str(len(body)))
@@ -381,7 +379,7 @@ class TriggerHandler(BaseHTTPRequestHandler):
             return
         try:
             payload = json.loads(body)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             self._send(400, {"error": "invalid json"})
             return
         if not isinstance(payload, dict):
