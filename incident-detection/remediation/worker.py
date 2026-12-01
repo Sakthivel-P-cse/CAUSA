@@ -32,46 +32,6 @@ def _store():
     return RemediationStore()
 
 
-def _rebuild_plan_spec(plan_row: dict[str, Any]) -> dict[str, Any] | None:
-    details = plan_row.get("details") or {}
-    if isinstance(details.get("plan_spec"), dict):
-        return details["plan_spec"]
-    action = str(plan_row.get("action") or "")
-    node = str(plan_row.get("candidate_node") or "")
-    incident_id = str(plan_row.get("incident_id") or "")
-    try:
-        from contracts import NodeKind, Role, RootCauseCandidate, SignalScores
-        from remediation.branches.applogic import propose_code_fix_pr
-        from remediation.branches.config import propose_config_patch
-        from remediation.branches.dependency import propose_rollback
-        from remediation.branches.stubs import propose_data_recovery, propose_infra_recovery, propose_resource_scale
-
-        cand = RootCauseCandidate(
-            node_id=node or "unknown",
-            node_kind=NodeKind.SERVICE,
-            score=0.5,
-            confidence=0.5,
-            role=Role.ORIGIN,
-            signals=SignalScores(T=1.0, D=0.5, P=0.5),
-            explanation=str(details.get("rationale") or plan_row.get("summary") or ""),
-        )
-        if action == "code_fix_pr":
-            return propose_code_fix_pr(cand, incident_id=incident_id).get("plan_spec")
-        if action == "config_patch":
-            return propose_config_patch(cand, incident_id=incident_id).get("plan_spec")
-        if action == "rollback_to_last_good":
-            return propose_rollback(cand, incident_id=incident_id).get("plan_spec")
-        if action == "scale_up":
-            return propose_resource_scale(cand, incident_id=incident_id).get("plan_spec")
-        if action == "scale_restart_cordon":
-            return propose_infra_recovery(cand, incident_id=incident_id).get("plan_spec")
-        if action == "restart_data_path":
-            return propose_data_recovery(cand, incident_id=incident_id).get("plan_spec")
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("rebuild plan_spec failed: %s", exc)
-    return None
-
-
 def execute_plan(
     plan_row: dict[str, Any],
     store,
@@ -96,21 +56,13 @@ def execute_plan(
 
     raw_spec = plan_row.get("plan_spec") or (plan_row.get("details") or {}).get("plan_spec")
     if not isinstance(raw_spec, dict):
-        # Rebuild once from stored details / re-propose path
-        rebuilt = _rebuild_plan_spec(plan_row)
-        if rebuilt:
-            raw_spec = rebuilt
-            plan_row["plan_spec"] = rebuilt
-            store._update({**plan_row, "plan_spec": rebuilt})
-            store.add_event(plan_id, "plan_spec_rebuilt", {"ok": True})
-        else:
-            result = {
-                "attempted": False,
-                "status": "failed",
-                "error": "missing plan_spec — plan was not executable (re-open incident to auto-propose)",
-            }
-            set_status("failed", result)
-            return result
+        result = {
+            "attempted": False,
+            "status": "failed",
+            "error": "missing plan_spec — plan was not executable (re-open incident to auto-propose)",
+        }
+        set_status("failed", result)
+        return result
 
     try:
         spec = TypedPlanSpec.from_dict(raw_spec)
@@ -269,8 +221,21 @@ def run_once(store=None, worker_id: str | None = None) -> dict[str, Any] | None:
     if not plan:
         return None
     logger.info("claimed plan %s action=%s", plan.get("id"), plan.get("action"))
-    with _lease_heartbeat(store, str(plan.get("id") or ""), wid):
-        return execute_plan(plan, store, worker_id=wid)
+    plan_id = str(plan.get("id") or "")
+    with _lease_heartbeat(store, plan_id, wid):
+        try:
+            return execute_plan(plan, store, worker_id=wid)
+        except Exception as exc:
+            result = {
+                "attempted": None,
+                "status": "failed",
+                "error": f"worker error, outcome unknown; operator review required: {exc}",
+            }
+            try:
+                store.set_status_if_owned(plan_id, "failed", wid, apply_result=result)
+            except Exception:
+                logger.exception("could not record failure for plan %s", plan_id)
+            raise
 
 
 @contextmanager
@@ -282,6 +247,7 @@ def _lease_heartbeat(store, plan_id: str, worker_id: str):
         while not stop.wait(interval):
             try:
                 store.heartbeat(plan_id, worker_id)
+                write_heartbeat()
             except Exception:
                 logger.exception("lease heartbeat failed for plan %s", plan_id)
                 return
@@ -299,6 +265,14 @@ def _lease_heartbeat(store, plan_id: str, worker_id: str):
         thread.join(timeout=2)
 
 
+def write_heartbeat(path: str | None = None) -> None:
+    target = path or os.getenv("REMEDIATION_HEARTBEAT_FILE", "/tmp/causa-worker-heartbeat")
+    try:
+        Path(target).write_text(str(time.time()), encoding="utf-8")
+    except OSError:
+        logger.exception("heartbeat write failed for %s", target)
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     store = _store()
@@ -312,6 +286,7 @@ def main() -> None:
                 logger.info("plan finished status=%s", result.get("status"))
         except Exception:  # noqa: BLE001
             logger.exception("worker loop error")
+        write_heartbeat()
         time.sleep(interval)
 
 
