@@ -11,7 +11,13 @@ from pydantic import BaseModel, Field, field_validator
 from dashboard.backend.dependencies import get_store
 from dashboard.backend.db import DashboardStore
 from dashboard.backend.errors import api_error
-from dashboard.backend.remediation_store import APPROVABLE, RemediationStore
+from dashboard.backend.remediation_store import (
+    APPROVABLE,
+    REJECTABLE,
+    RemediationStore,
+    StaleStateError,
+    reapproval_blocked,
+)
 
 _ID = Path(__file__).resolve().parents[3] / "incident-detection"
 if str(_ID) not in sys.path:
@@ -56,7 +62,7 @@ class RegenerateBody(BaseModel):
 
 
 class DecisionBody(BaseModel):
-    decided_by: str | None = "operator"
+    decided_by: str | None = Field(default="operator", max_length=200)
 
 
 def _find_report(store: DashboardStore, incident_id: str) -> dict[str, Any] | None:
@@ -155,7 +161,10 @@ def propose(
     )
     if not result.get("ok") or not result.get("plan"):
         raise api_error(400, "propose_failed", result.get("error") or "propose failed")
-    saved = rem.upsert_proposed(result["plan"], force_new=has_manual or bool(body.regen_of_plan_id))
+    try:
+        saved = rem.upsert_proposed(result["plan"], force_new=has_manual or bool(body.regen_of_plan_id))
+    except StaleStateError as exc:
+        raise api_error(409, "plan_in_progress", str(exc)) from exc
     return {
         "plan": saved,
         "nim_health": result.get("nim_health"),
@@ -192,7 +201,10 @@ def regenerate(
     )
     if not result.get("ok") or not result.get("plan"):
         raise api_error(400, "propose_failed", result.get("error") or "regenerate failed")
-    saved = rem.create_proposed(result["plan"])
+    try:
+        saved = rem.create_proposed(result["plan"])
+    except StaleStateError as exc:
+        raise api_error(409, "plan_in_progress", str(exc)) from exc
     rem.add_event(
         plan_id,
         "regenerated",
@@ -232,6 +244,12 @@ def approve(
         raise api_error(404, "not_found", "Remediation plan not found")
     if row.get("status") not in APPROVABLE:
         raise api_error(409, "invalid_state", f"Cannot approve plan in status={row.get('status')}")
+    if reapproval_blocked(row):
+        raise api_error(
+            409,
+            "already_attempted",
+            "This plan already ran or its outcome is unknown; re-propose to get a fresh plan against current state",
+        )
 
     from remediation.plan_schema import TypedPlanSpec
     from remediation.policy import check_plan_executable
@@ -241,6 +259,12 @@ def approve(
         try:
             spec = TypedPlanSpec.from_dict(raw_spec)
             decision = check_plan_executable(spec)
+            if decision.code == "expired":
+                try:
+                    rem.set_status(plan_id, "expired", decided_by="policy", expected=row)
+                except StaleStateError:
+                    pass
+                raise api_error(409, "expired", decision.reason)
             if not decision.allowed:
                 raise api_error(403, decision.code, decision.reason)
         except ValueError as exc:
@@ -254,7 +278,10 @@ def approve(
             raise api_error(403, "infra_blocked", "infra actions are approval-only / not executable")
 
     decided_by = body.decided_by or "operator"
-    updated = rem.set_status(plan_id, "approved", decided_by=decided_by)
+    try:
+        updated = rem.set_status(plan_id, "approved", decided_by=decided_by, expected=row)
+    except StaleStateError as exc:
+        raise api_error(409, "stale_plan", str(exc)) from exc
     rem.add_event(plan_id, "approved", {"decided_by": decided_by, "queued_for_worker": True})
     return {
         "plan": updated,
@@ -272,7 +299,12 @@ def reject(
     row = rem.get(plan_id)
     if not row:
         raise api_error(404, "not_found", "Remediation plan not found")
+    if row.get("status") not in REJECTABLE:
+        raise api_error(409, "invalid_state", f"Cannot reject plan in status={row.get('status')}")
     decided_by = body.decided_by or "operator"
-    updated = rem.set_status(plan_id, "rejected", decided_by=decided_by)
+    try:
+        updated = rem.set_status(plan_id, "rejected", decided_by=decided_by, expected=row)
+    except StaleStateError as exc:
+        raise api_error(409, "stale_plan", str(exc)) from exc
     rem.add_event(plan_id, "rejected", {"decided_by": decided_by})
     return {"plan": updated}
