@@ -217,6 +217,18 @@ data:
         lease_token TEXT,
         lease_until TIMESTAMPTZ
     );
+    ALTER TABLE trigger_webhooks ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE trigger_webhooks ADD COLUMN IF NOT EXISTS last_error TEXT;
+    CREATE TABLE IF NOT EXISTS trigger_webhooks_dead (
+        id BIGINT PRIMARY KEY,
+        payload JSONB NOT NULL,
+        attempts INTEGER NOT NULL,
+        last_error TEXT,
+        created_at TIMESTAMPTZ NOT NULL,
+        dead_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    ALTER TABLE rca_trigger_queue ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE rca_trigger_queue ADD COLUMN IF NOT EXISTS last_error TEXT;
 
     -- Role isolation for the ground-truth invariant. Created if absent; the
     -- engine/dashboard deployments must connect as `rca_engine` (NOT the owner
@@ -229,12 +241,12 @@ data:
     DO $$$$
     BEGIN
         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rca_engine') THEN
-            CREATE ROLE rca_engine LOGIN PASSWORD 'rca_engine';
+            CREATE ROLE rca_engine LOGIN;
         END IF;
         -- Read-only role for Dev C's post-hoc accuracy eval: it MAY read ground
         -- truth (scoring already happened), so it is separate from rca_engine.
         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'causa_eval') THEN
-            CREATE ROLE causa_eval LOGIN PASSWORD 'causa_eval';
+            CREATE ROLE causa_eval LOGIN;
         END IF;
     END
     $$$$;
