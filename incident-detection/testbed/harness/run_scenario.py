@@ -494,16 +494,18 @@ def run_scenario(
 
         def _teardown() -> None:
             # Reset the flag to whatever it was before (best-effort).
+            if _original_variant["v"] is None:
+                return
             flagfile = _flagd_get_flagfile(namespace, context)
             if flagfile is None:
                 logger.warning("could not re-read flagd ConfigMap to reset %s.", scenario.flag)
                 return
             try:
-                reset = _set_flagd_variant(flagfile, scenario.flag, _original_variant["v"] or _FLAGD_OFF)
+                reset = _set_flagd_variant(flagfile, scenario.flag, _original_variant["v"])
             except KeyError:
                 return
             _flagd_patch_flagfile(reset, namespace, context)
-            logger.info("flagd flag %s reset → %s", scenario.flag, _original_variant["v"] or _FLAGD_OFF)
+            logger.info("flagd flag %s reset → %s", scenario.flag, _original_variant["v"])
     else:
         # Object kind/name/namespace (used for status polling) are unaffected by a
         # node repoint, so targets come from the on-disk CRD either way.
@@ -570,7 +572,8 @@ def run_scenario(
                 scenario.id, allinjected, effect_ok,
             )
             return []
-        if allow_unverified and not (allinjected or effect_ok):
+        injected = bool(allinjected or effect_ok)
+        if allow_unverified and not injected:
             logger.warning("%s unconfirmed; proceeding under --allow-unverified.", scenario.id)
 
         # Stamp the window around the CONFIRMED fault, not the apply/delete wrapper.
