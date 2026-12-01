@@ -18,6 +18,17 @@ export function QueryBar({ value, onChange, placeholder = 'Search or filter…',
   return <div className="ui-query-bar"><Search size={16} aria-hidden="true" /><Input aria-label="Query" value={value} onChange={event => onChange(event.target.value)} placeholder={placeholder} />{children}</div>
 }
 
+function toLocalInput(iso) {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+}
+
+function setFromLocalInput(setFilter, key, value) {
+  const date = new Date(value)
+  if (!Number.isNaN(date.getTime())) setFilter(key, date.toISOString())
+}
+
 export function TimeRangePicker({ filters, setFilter }) {
   const absolute = Boolean(filters.from && filters.to)
   return (
@@ -34,8 +45,8 @@ export function TimeRangePicker({ filters, setFilter }) {
         <option value={1440}>Last 24 hours</option><option value="absolute">Absolute range</option>
       </Select>
       {absolute && <>
-        <Input aria-label="Start time" type="datetime-local" value={filters.from.slice(0, 16)} onChange={event => setFilter('from', new Date(event.target.value).toISOString())} />
-        <Input aria-label="End time" type="datetime-local" value={filters.to.slice(0, 16)} onChange={event => setFilter('to', new Date(event.target.value).toISOString())} />
+        <Input aria-label="Start time" type="datetime-local" value={toLocalInput(filters.from)} onChange={event => setFromLocalInput(setFilter, 'from', event.target.value)} />
+        <Input aria-label="End time" type="datetime-local" value={toLocalInput(filters.to)} onChange={event => setFromLocalInput(setFilter, 'to', event.target.value)} />
       </>}
     </div>
   )
