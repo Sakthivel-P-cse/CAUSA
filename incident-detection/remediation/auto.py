@@ -26,7 +26,7 @@ def auto_remediate_from_report(report: dict[str, Any]) -> dict[str, Any] | None:
 
     try:
         from remediation.service import propose_for_report
-        from dashboard.backend.remediation_store import RemediationStore
+        from dashboard.backend.remediation_store import RemediationStore, StaleStateError
     except Exception as exc:  # noqa: BLE001
         logger.warning("auto remediate imports failed: %s", exc)
         return {"skipped": True, "reason": str(exc)}
@@ -50,7 +50,7 @@ def auto_remediate_from_report(report: dict[str, Any]) -> dict[str, Any] | None:
                 try:
                     spec = TypedPlanSpec.from_dict(row.get("plan_spec") or (row.get("details") or {}).get("plan_spec"))
                     if check_plan_executable(spec, for_auto=True).allowed:
-                        store.set_status(row["id"], "approved", decided_by="auto")
+                        store.set_status(row["id"], "approved", decided_by="auto", expected=row)
                         return {"ok": True, "plan_id": row["id"], "status": "approved", "auto_approved": True}
                 except Exception:
                     pass
@@ -75,7 +75,7 @@ def auto_remediate_from_report(report: dict[str, Any]) -> dict[str, Any] | None:
                 )
                 decision = check_plan_executable(spec, for_auto=True)
                 if decision.allowed:
-                    store.set_status(row["id"], "approved", decided_by="auto")
+                    store.set_status(row["id"], "approved", decided_by="auto", expected=row)
                     store.add_event(
                         row["id"],
                         "auto_retry_approved",
@@ -91,9 +91,14 @@ def auto_remediate_from_report(report: dict[str, Any]) -> dict[str, Any] | None:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("safe auto-retry failed: %s", exc)
 
-    saved = store.upsert_proposed(result["plan"])
+    try:
+        saved = store.upsert_proposed(result["plan"])
+    except StaleStateError as exc:
+        return {"skipped": True, "reason": "plan_in_progress", "error": str(exc)}
     plan_spec = saved.get("plan_spec") or (saved.get("details") or {}).get("plan_spec")
     auto_apply = _truthy("CAUSA_REMEDIATION_AUTO_APPLY", "0")
+    if saved.get("status") != "proposed":
+        return {"ok": True, "plan_id": saved["id"], "status": saved.get("status"), "auto_approved": False}
     if auto_apply and isinstance(plan_spec, dict) and saved.get("depth") != "stub":
         from remediation.plan_schema import TypedPlanSpec
         from remediation.policy import check_plan_executable
@@ -102,7 +107,7 @@ def auto_remediate_from_report(report: dict[str, Any]) -> dict[str, Any] | None:
             spec = TypedPlanSpec.from_dict(plan_spec)
             decision = check_plan_executable(spec, for_auto=True)
             if decision.allowed:
-                store.set_status(saved["id"], "approved", decided_by="auto")
+                store.set_status(saved["id"], "approved", decided_by="auto", expected=saved)
                 store.add_event(saved["id"], "auto_approved", {"policy": decision.to_dict()})
                 return {"ok": True, "plan_id": saved["id"], "status": "approved", "auto_approved": True}
             store.add_event(saved["id"], "auto_approve_denied", decision.to_dict())
