@@ -119,6 +119,16 @@ def merge_ack_fields(item: dict[str, Any], acks: dict[str, Any] | None = None) -
 def lifecycle_for(item: dict[str, Any]) -> str:
     if item.get("resolved_at") or str(item.get("incident_status") or "").lower() == "resolved":
         return "resolved"
+    snoozed_until = item.get("snoozed_until")
+    if snoozed_until:
+        try:
+            until = datetime.fromisoformat(str(snoozed_until).replace("Z", "+00:00"))
+        except ValueError:
+            until = None
+        if until is not None and until.utcoffset() is None:
+            until = until.replace(tzinfo=timezone.utc)
+        if until is None or until <= datetime.now(timezone.utc):
+            return "active"
     if item.get("acked_at"):
         return "investigating"
     return "active"
