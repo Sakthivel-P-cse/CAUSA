@@ -9,7 +9,13 @@ import subprocess
 from datetime import datetime, timezone
 from typing import Any
 
-from remediation.plan_schema import TypedPlanSpec, fingerprint_payload
+from remediation.plan_schema import (
+    TypedPlanSpec,
+    cluster_name,
+    configured_cluster_name,
+    fingerprint_payload,
+    is_k8s_name,
+)
 from remediation.policy import allowlist
 from runtime import profile as runtime_profile
 
@@ -18,6 +24,20 @@ logger = logging.getLogger(__name__)
 DEFAULT_NS = runtime_profile.remediation_namespace()
 FLAGD_CM = runtime_profile.configmap_name()
 FLAGD_KEY = runtime_profile.configmap_key()
+
+_MUTATING_VERBS = {"patch", "set", "apply", "scale", "delete", "annotate", "label"}
+
+
+class KubectlOutcomeUnknown(RuntimeError):
+    pass
+
+
+def _is_mutating(args: list[str]) -> bool:
+    if not args:
+        return False
+    if args[0] in _MUTATING_VERBS:
+        return True
+    return args[0] in ("rollout", "arollouts") and (len(args) < 2 or args[1] != "status")
 
 
 def _kubectl(args: list[str], *, input_text: str | None = None, timeout: int = 60) -> tuple[int, str, str]:
@@ -39,6 +59,12 @@ def _kubectl(args: list[str], *, input_text: str | None = None, timeout: int = 6
             check=False,
         )
         return proc.returncode, proc.stdout, proc.stderr
+    except subprocess.TimeoutExpired:
+        if _is_mutating(args):
+            raise KubectlOutcomeUnknown(
+                f"kubectl {args[0]} timed out; outcome unknown, operator review required"
+            ) from None
+        return 124, "", "kubectl timed out"
     except Exception as exc:  # noqa: BLE001
         return 1, "", str(exc)
 
@@ -51,7 +77,7 @@ def _plan_spec(plan_row: dict[str, Any]) -> TypedPlanSpec | None:
         return None
     try:
         spec = TypedPlanSpec.from_dict(raw)
-        context = os.getenv("CONTEXT") or os.getenv("KUBECTL_CONTEXT")
+        context = configured_cluster_name()
         if not context:
             code, out, _ = _kubectl(["config", "current-context"])
             context = out.strip() if code == 0 else ""
@@ -112,7 +138,7 @@ def build_flagd_patch_plan(
         action="config_patch",
         fault_class="Config",
         target=ExactTarget(
-            cluster=os.getenv("CONTEXT") or os.getenv("KUBECTL_CONTEXT") or "kind-gcp-demo-test",
+            cluster=cluster_name(),
             namespace=namespace,
             kind="ConfigMap",
             name=FLAGD_CM,
@@ -256,19 +282,18 @@ def read_workload_revision(name: str, namespace: str = DEFAULT_NS) -> dict[str, 
     )
     revision = None
     if rs_code == 0 and rs_out:
-        items = (json.loads(rs_out).get("items") or [])
-        items.sort(
-            key=lambda i: int(((i.get("metadata") or {}).get("annotations") or {}).get("deployment.kubernetes.io/revision") or 0),
-            reverse=True,
-        )
-        if len(items) > 1:
-            revision = ((items[1].get("metadata") or {}).get("annotations") or {}).get(
-                "deployment.kubernetes.io/revision"
-            )
-        elif items:
-            revision = ((items[0].get("metadata") or {}).get("annotations") or {}).get(
-                "deployment.kubernetes.io/revision"
-            )
+        revisions: list[int] = []
+        for item in json.loads(rs_out).get("items") or []:
+            meta = item.get("metadata") or {}
+            owners = meta.get("ownerReferences") or []
+            if not any(ref.get("kind") == "Deployment" and ref.get("name") == name for ref in owners):
+                continue
+            rev = str((meta.get("annotations") or {}).get("deployment.kubernetes.io/revision") or "")
+            if rev.isdigit():
+                revisions.append(int(rev))
+        revisions.sort(reverse=True)
+        if len(revisions) > 1:
+            revision = str(revisions[1])
     images = [
         c.get("image")
         for c in ((((obj.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or [])
@@ -295,6 +320,8 @@ def apply_dependency_rollback(plan_row: dict[str, Any]) -> dict[str, Any]:
     allowed = allowlist()
     if not node or (allowed and node not in allowed):
         return {"attempted": False, "reason": f"{node or 'missing'} not in allowlist"}
+    if not is_k8s_name(node):
+        return {"attempted": False, "status": "failed", "error": f"invalid workload name {node!r}"}
     ns = (spec.target.namespace if spec else None) or DEFAULT_NS
     patch = (spec.change.patch if spec else {}) or {}
     target_revision = patch.get("revision") or (spec.target.revision if spec else None)
