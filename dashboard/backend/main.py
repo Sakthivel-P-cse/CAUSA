@@ -27,6 +27,30 @@ app.add_middleware(
 )
 
 
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+@app.middleware("http")
+async def reject_cross_site_writes(request: Request, call_next):
+    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if (
+        request.method not in _SAFE_METHODS
+        and request.url.path.startswith("/api/")
+        and content_type != "application/json"
+        and not request.headers.get("x-causa-request")
+    ):
+        return JSONResponse(
+            status_code=403,
+            content={
+                "detail": {
+                    "code": "csrf_rejected",
+                    "message": "Mutating API requests must send JSON or the X-Causa-Request header",
+                }
+            },
+        )
+    return await call_next(request)
+
+
 app.include_router(metrics.router, prefix="/api/metrics", tags=["metrics"])
 app.include_router(logs.router, prefix="/api/logs", tags=["logs"])
 app.include_router(traces.router, prefix="/api/traces", tags=["traces"])
@@ -73,8 +97,10 @@ if _DIST.is_dir():
 
     @app.get("/{full_path:path}")
     def spa(full_path: str = ""):
-        index = _DIST / "index.html"
-        candidate = _DIST / full_path
-        if full_path and candidate.is_file():
+        if full_path == "api" or full_path.startswith("api/"):
+            return JSONResponse(status_code=404, content={"detail": {"code": "not_found", "message": "Not found"}})
+        root = _DIST.resolve()
+        candidate = (root / full_path).resolve()
+        if full_path and candidate.is_relative_to(root) and candidate.is_file():
             return FileResponse(candidate)
-        return FileResponse(index)
+        return FileResponse(root / "index.html")
