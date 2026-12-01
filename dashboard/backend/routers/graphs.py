@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 
 from dashboard.backend.dependencies import get_prometheus, get_store, get_tempo
 from dashboard.backend.db import DashboardStore
-from dashboard.backend.errors import api_error, raise_upstream_error
+from dashboard.backend.errors import api_error, check_time_range, raise_upstream_error
 
 router = APIRouter()
 
@@ -25,11 +26,19 @@ def _edge_to_dict(e: Any) -> dict[str, Any]:
 def service_dependency(
     service: str | None = Query(None),
     minutes: int = Query(5, ge=1, le=1440),
+    start: datetime | None = Query(None),
+    end: datetime | None = Query(None),
     prom=Depends(get_prometheus),
 ) -> dict[str, Any]:
+    if (start is None) != (end is None):
+        raise api_error(422, "invalid_time_range", "Start and end must be supplied together")
+    check_time_range(start, end)
+    window, at = f"{minutes}m", None
+    if start is not None and end is not None:
+        window, at = f"{max(60, int((end - start).total_seconds()))}s", end
     try:
         prom.check_available()
-        edges = [_edge_to_dict(e) for e in prom.get_service_edges(window=f"{minutes}m")]
+        edges = [_edge_to_dict(e) for e in prom.get_service_edges(window=window, at=at)]
         if service:
             edges = [
                 edge for edge in edges
@@ -101,6 +110,8 @@ def trace_execution(
 ) -> dict[str, Any]:
     try:
         spans = tempo.get_trace(trace_id)
+    except ValueError as exc:
+        raise api_error(422, "invalid_trace_id", str(exc)) from exc
     except Exception as exc:
         raise_upstream_error("tempo", "trace graph", exc, not_found=True)
     nodes = []

@@ -48,6 +48,15 @@ spec:
                 secretKeyRef:
                   name: {{ if .Values.existingSecret }}{{ .Values.existingSecret }}{{ else }}causa-remediation-worker-secret{{ end }}
                   key: PGPASSWORD
+          livenessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "import os, sys, time; p = os.environ.get('REMEDIATION_HEARTBEAT_FILE', '/tmp/causa-worker-heartbeat'); sys.exit(0 if time.time() - float(open(p).read()) <= {{ .Values.livenessMaxAgeSeconds }} else 1)"
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 3
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 
 from dashboard.backend.dependencies import get_loki
-from dashboard.backend.errors import api_error, raise_upstream_error
+from dashboard.backend.errors import check_time_range, raise_upstream_error
 
 router = APIRouter()
 
@@ -14,7 +14,7 @@ router = APIRouter()
 @router.get("")
 def get_logs(
     service: str | None = Query(None),
-    level: str | None = Query(None, enum=["info", "warn", "error", "debug"]),
+    level: Literal["info", "warn", "error", "debug"] | None = Query(None),
     search: str | None = Query(None, max_length=200),
     minutes: int = Query(30, ge=1, le=1440),
     limit: int = Query(200, ge=1, le=1000),
@@ -22,8 +22,7 @@ def get_logs(
     end: datetime | None = Query(None),
     loki=Depends(get_loki),
 ) -> list[dict[str, Any]]:
-    if start is not None and end is not None and start > end:
-        raise api_error(422, "invalid_time_range", "Start time must not be after end time")
+    check_time_range(start, end)
     try:
         entries = loki.get_logs(
             service=service,

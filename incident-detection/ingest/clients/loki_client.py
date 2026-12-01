@@ -252,11 +252,11 @@ class LokiClient:
 
         results = self._query_range_first_available(logql_candidates, start, end, limit=limit)
 
-        entries: list[dict[str, Any]] = []
+        timed: list[tuple[int, dict[str, Any]]] = []
         for stream in results:
             stream_labels = stream.get("stream", {})
             for ts_ns, line in stream.get("values", []):
-                entries.append({
+                timed.append((int(ts_ns), {
                     "timestamp": datetime.fromtimestamp(
                         int(ts_ns) / _NS_PER_SEC, tz=timezone.utc
                     ).isoformat(),
@@ -264,8 +264,9 @@ class LokiClient:
                     "level": self._level_from_labels(stream_labels, line),
                     "message": line,
                     "labels": stream_labels,
-                })
-        return entries
+                }))
+        timed.sort(key=lambda item: item[0], reverse=True)
+        return [entry for _, entry in timed]
 
     # ── Error logs for a service around incident time ─────────────────
 

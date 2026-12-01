@@ -19,8 +19,10 @@ from contracts import (
     Role,
     Thresholds,
 )
+from runtime.metrics import Counter
 
 logger = logging.getLogger(__name__)
+TRIGGERS_ABANDONED = Counter("rca_trigger_abandoned_total")
 
 
 def operator_root_cause_summary(
@@ -88,9 +90,13 @@ class RCAStore:
         self,
         *,
         connect_factory: Callable[[], Any] | None = None,
+        max_trigger_attempts: int | None = None,
     ):
         self._connect_factory = connect_factory
         self._dsn = "" if connect_factory is not None else dsn_from_env()
+        self._max_trigger_attempts = max_trigger_attempts or int(
+            os.getenv("RCA_TRIGGER_MAX_ATTEMPTS", "20")
+        )
 
     def _connect(self):
         if self._connect_factory is not None:
@@ -144,10 +150,20 @@ class RCAStore:
         heartbeat.start()
         try:
             process(row[0])
-        except Exception:
+        except Exception as exc:
             with self._connect() as conn:
-                conn.execute("UPDATE rca_trigger_queue SET lease_until=NULL, lease_token=NULL "
-                             "WHERE incident_id=%s AND lease_token=%s", (row[0], token))
+                attempts = conn.execute(
+                    "UPDATE rca_trigger_queue SET lease_until=NOW() + interval '30 seconds', "
+                    "lease_token=NULL, attempts=attempts + 1, last_error=%s "
+                    "WHERE incident_id=%s AND lease_token=%s RETURNING attempts",
+                    (str(exc)[:1000], row[0], token),
+                ).fetchone()
+                if attempts and attempts[0] >= self._max_trigger_attempts:
+                    conn.execute("DELETE FROM rca_trigger_queue WHERE incident_id=%s", (row[0],))
+                    TRIGGERS_ABANDONED.inc()
+                    logger.error(
+                        "Abandoned RCA trigger %s after %d attempts: %s", row[0], attempts[0], exc
+                    )
             raise
         finally:
             stop.set()

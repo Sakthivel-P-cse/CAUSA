@@ -21,6 +21,7 @@ echo "========================================================"
 echo "  Causa Observability Stack — CLEANUP"
 echo "========================================================"
 echo ""
+echo "  Kube context: $(kubectl config current-context 2>/dev/null || echo unknown)"
 echo "  This will remove:"
 for r in "${RELEASES[@]}"; do
   echo "    - Helm release: ${r}"

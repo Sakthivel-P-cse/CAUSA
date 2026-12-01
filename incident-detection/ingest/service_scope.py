@@ -15,11 +15,13 @@ Env knobs:
 
 from __future__ import annotations
 
-import os
+import logging
 import re
 from functools import lru_cache
 
 from runtime import profile as runtime_profile
+
+logger = logging.getLogger(__name__)
 
 _INTERNAL_NAMESPACES = {
     "alertmanager",
@@ -101,6 +103,7 @@ def _monitored_services_re() -> re.Pattern[str] | None:
     try:
         return re.compile(raw, re.IGNORECASE)
     except re.error:
+        logger.error("invalid monitored_services_regex %r; scope filter disabled", raw)
         return None
 
 
@@ -116,6 +119,7 @@ def _excluded_services_re() -> re.Pattern[str] | None:
     try:
         return re.compile(pattern, re.IGNORECASE)
     except re.error:
+        logger.error("invalid excluded_services_regex %r; using defaults", extra)
         return re.compile(_DEFAULT_EXCLUDED_SERVICES_RE, re.IGNORECASE)
 
 

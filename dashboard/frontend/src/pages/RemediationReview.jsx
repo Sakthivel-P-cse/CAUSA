@@ -104,6 +104,7 @@ export default function RemediationReview() {
       setPendingDecision('')
     } catch (err) {
       setActionError(err?.message || String(err))
+      if (err?.status === 409) await reload()
     } finally {
       setDecideBusy(false)
     }
@@ -144,7 +145,8 @@ export default function RemediationReview() {
   const spec = plan.plan_spec || details.plan_spec || {}
   const rationale = details.rationale || plan.summary
   const source = details.nim_prompt_source || details.source || 'rules'
-  const canDecide = plan.status === 'proposed' || plan.status === 'failed' || plan.status === 'rolled_back'
+  const retryable = (plan.status === 'failed' || plan.status === 'rolled_back') && plan.apply_result?.attempted === false
+  const canDecide = plan.status === 'proposed' || retryable
   const policy = details.policy || plan.policy
   const showPolicyError =
     policy

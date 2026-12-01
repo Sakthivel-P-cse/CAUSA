@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useFetch } from '../hooks/useFetch.js'
 import { apiFetch } from '../api/client.js'
-import { formatAbstainReason, isAbstainedSummary, normalizeReport, parseAbstainReason } from '../api/incidents.js'
+import { formatAbstainReason, isAbstainedSummary, normalizeReport, parseAbstainReason, safeHttpUrl } from '../api/incidents.js'
 import { buildRcaNarrative } from '../api/rcaNarrative.js'
 import { Spinner, ErrorMsg } from '../components/Common.jsx'
 import AnomalySparkline from '../components/watchdog/AnomalySparkline.jsx'
@@ -264,6 +264,7 @@ export default function IncidentInvestigation() {
   const graph = useFetch(graphUrl, [tab, reportId])
   const [ackBusy, setAckBusy] = useState(false)
   const [topoNode, setTopoNode] = useState(null)
+  const [actionError, setActionError] = useState(null)
 
   if (loading && !report) return <Spinner label="Loading investigation" />
   if (error && !report) return <ErrorMsg error={error} />
@@ -279,18 +280,28 @@ export default function IncidentInvestigation() {
   if (report.alerted_service) windowQs.set('service', report.alerted_service)
   const hasAnomalies = (report.anomaly_score_list || []).length > 0
 
+  const runAction = async (path, body) => {
+    setActionError(null)
+    try {
+      await apiFetch(`/api/incidents/${encodeURIComponent(reportId)}/${path}`, { method: 'POST', body })
+    } catch (err) {
+      setActionError({ path, message: err?.message || String(err) })
+    } finally {
+      await reload()
+    }
+  }
+
   const onAck = async () => {
     setAckBusy(true)
     try {
-      await apiFetch(`/api/incidents/${encodeURIComponent(reportId)}/ack`, {
-        method: 'POST',
-        body: { acked_by: 'operator' },
-      })
-      await reload()
+      await runAction('ack', { acked_by: 'operator' })
     } finally {
       setAckBusy(false)
     }
   }
+
+  const runbookUrl = report.runbook_url || report.telemetry_refs?.runbook_url
+  const safeRunbookUrl = safeHttpUrl(runbookUrl)
 
   return (
     <div className="watchdog-page investigation-page">
@@ -332,6 +343,7 @@ export default function IncidentInvestigation() {
             onRemediate={() => setTab('remediation')}
             onOpenTab={setTab}
           />
+          {actionError?.path === 'ack' && <ErrorMsg error={actionError.message} />}
           {narrative.impact && (
             <div className="panel">
               <h2>Impact</h2>
@@ -356,20 +368,14 @@ export default function IncidentInvestigation() {
               <button
                 type="button"
                 className="btn"
-                onClick={() => apiFetch(`/api/incidents/${encodeURIComponent(reportId)}/feedback`, {
-                  method: 'POST',
-                  body: { verdict: 'accepted' },
-                }).then(reload)}
+                onClick={() => runAction('feedback', { verdict: 'accepted' })}
               >
                 Accept
               </button>
               <button
                 type="button"
                 className="btn"
-                onClick={() => apiFetch(`/api/incidents/${encodeURIComponent(reportId)}/feedback`, {
-                  method: 'POST',
-                  body: { verdict: 'rejected' },
-                }).then(reload)}
+                onClick={() => runAction('feedback', { verdict: 'rejected' })}
               >
                 Reject
               </button>
@@ -377,6 +383,7 @@ export default function IncidentInvestigation() {
                 <span className="status-chip">{report.feedback.verdict}</span>
               )}
             </div>
+            {actionError?.path === 'feedback' && <ErrorMsg error={actionError.message} />}
           </div>
           <details className="fold-panel">
             <summary>Analysis metadata</summary>
@@ -390,11 +397,11 @@ export default function IncidentInvestigation() {
               <div>
                 <dt>Runbook</dt>
                 <dd>
-                  {(report.runbook_url || report.telemetry_refs?.runbook_url) ? (
-                    <a href={report.runbook_url || report.telemetry_refs.runbook_url} target="_blank" rel="noreferrer">
+                  {safeRunbookUrl ? (
+                    <a href={safeRunbookUrl} target="_blank" rel="noreferrer">
                       Open runbook
                     </a>
-                  ) : '—'}
+                  ) : (runbookUrl || '—')}
                 </dd>
               </div>
             </dl>

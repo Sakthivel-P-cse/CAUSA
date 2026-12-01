@@ -15,6 +15,7 @@ Prerequisites:
     kubectl -n tempo port-forward svc/tempo 3200:3200
 """
 
+import html
 import json
 import urllib.request
 import urllib.parse
@@ -31,7 +32,7 @@ REFRESH_SECONDS = 10
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
 def esc(s):
-    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return html.escape(str(s))
 
 
 def dur_fmt(us):
@@ -259,10 +260,10 @@ def build_page():
         dur_str, dur_css = dur_fmt(dur_us) if dur_us > 0 else ("—", "")
         ts_str   = fmt_ts(start_us)
         short_id = trace_id[:16] + "…" if len(trace_id) > 16 else trace_id
-        tempo_ui = "http://localhost:3000/explore?datasource=tempo&traceId=" + trace_id
+        tempo_ui = esc("http://localhost:3000/explore?datasource=tempo&traceId=" + urllib.parse.quote(trace_id))
         rows_html += (
             "<tr>"
-            "<td class='td-id'><a href='" + tempo_ui + "' target='_blank' title='" + trace_id + "'>" + esc(short_id) + "</a></td>"
+            "<td class='td-id'><a href='" + tempo_ui + "' target='_blank' title='" + esc(trace_id) + "'>" + esc(short_id) + "</a></td>"
             "<td class='td-svc'><span class='service-tag'>" + esc(svc) + "</span></td>"
             "<td>" + esc(op_name) + ("<span class='spans-badge'>" + str(span_count) + " spans</span>" if span_count != "—" else "") + "</td>"
             "<td class='td-dur " + dur_css + "'>" + dur_str + "</td>"
@@ -305,7 +306,7 @@ class TracesHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    server = HTTPServer(("0.0.0.0", DASHBOARD_PORT), TracesHandler)
+    server = HTTPServer(("127.0.0.1", DASHBOARD_PORT), TracesHandler)
     print("  \u2705  Traces Dashboard  \u2192  http://localhost:%d" % DASHBOARD_PORT)
     print("      Source: Tempo at %s" % TEMPO_URL)
     print("      Refreshes every %ds  |  Press Ctrl+C to stop\n" % REFRESH_SECONDS)

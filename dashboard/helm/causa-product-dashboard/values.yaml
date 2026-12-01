@@ -1,4 +1,6 @@
 replicaCount: 1
+remediation:
+  namespace: otel-demo
 production: false
 image:
   repository: causa/dashboard
@@ -16,6 +18,7 @@ env:
   PGPORT: "5432"
   PGDATABASE: causa
   PGUSER: causa_remediator
+  CAUSA_CLUSTER_NAME: kind-gcp-demo-test
 resources:
   requests:
     cpu: 50m

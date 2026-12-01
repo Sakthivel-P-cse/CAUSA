@@ -80,12 +80,13 @@ def ranked_from_report(report: dict[str, Any]) -> RankedResult:
     ]
     seed = report.get("root_cause_service") or report.get("alerted_service")
     if not candidates and seed:
+        confidence = float(report.get("confidence_score") or 0.0)
         candidates = [
             RootCauseCandidate(
                 node_id=str(seed),
                 node_kind=NodeKind.SERVICE,
-                score=float(report.get("confidence_score") or 0.5) or 0.5,
-                confidence=float(report.get("confidence_score") or 0.5) or 0.5,
+                score=confidence,
+                confidence=confidence,
                 role=Role.ORIGIN,
                 signals=SignalScores(T=1.0, D=0.8, P=0.8),
                 explanation=str(report.get("root_cause_summary") or f"alerted service {seed}"),

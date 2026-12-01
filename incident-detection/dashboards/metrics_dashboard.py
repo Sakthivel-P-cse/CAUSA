@@ -14,6 +14,7 @@ Prerequisites:
     kubectl -n prometheus port-forward svc/prometheus 9090:9090
 """
 
+import html
 import json
 import urllib.request
 import urllib.parse
@@ -303,7 +304,7 @@ def build_body(conn_err=None):
         <tbody>"""
     if all_raw:
         for name, labels, val in all_raw:
-            lbl = prom_label_str(labels)
+            lbl = html.escape(prom_label_str(labels))
             raw_html += f"""<tr>
               <td class="td-metric">{name}</td>
               <td class="td-label">{lbl or "—"}</td>
@@ -347,7 +348,7 @@ class MetricsHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    server = HTTPServer(("0.0.0.0", DASHBOARD_PORT), MetricsHandler)
+    server = HTTPServer(("127.0.0.1", DASHBOARD_PORT), MetricsHandler)
     print(f"  ✅  Metrics Dashboard  →  http://localhost:{DASHBOARD_PORT}")
     print(f"      Source: Prometheus at {PROMETHEUS_URL}")
     print(f"      Refreshes every {REFRESH_SECONDS}s  |  Press Ctrl+C to stop\n")
