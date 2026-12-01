@@ -17,6 +17,7 @@ Prerequisites:
     kubectl -n default port-forward svc/loki 3100:3100
 """
 
+import html
 import json
 import urllib.request
 import urllib.parse
@@ -366,9 +367,7 @@ def build_table(data) -> tuple:
                 count_warn += 1
             else:
                 count_info += 1
-            line_esc = (line.replace("&", "&amp;").replace("<", "&lt;")
-                            .replace(">", "&gt;").replace('"', "&quot;"))
-            rows.append((int(ts_ns), fmt_time(ts_ns), job, line_esc, lvl))
+            rows.append((int(ts_ns), fmt_time(ts_ns), html.escape(str(job)), html.escape(line), lvl))
 
     rows.sort(key=lambda r: r[0], reverse=True)
 
@@ -379,7 +378,7 @@ def build_table(data) -> tuple:
           <p style="margin-top:10px;">Try: <code>kubectl -n default port-forward svc/loki 3100:3100</code></p>
         </div>""", 0, 0, 0, 0)
 
-    html = """<table class="log-table">
+    out = """<table class="log-table">
       <thead><tr>
         <th>Time (UTC)</th>
         <th>Job / Stream</th>
@@ -389,14 +388,14 @@ def build_table(data) -> tuple:
       <tbody>"""
     for _, t_str, job, line_esc, lvl in rows:
         dot = f'<span class="dot dot-{lvl}"></span>'
-        html += f"""<tr>
+        out += f"""<tr>
           <td class="td-time">{t_str}</td>
           <td class="td-stream">{job}</td>
           <td class="level-{lvl}">{dot}{lvl.upper()}</td>
           <td class="td-msg">{line_esc}</td>
         </tr>"""
-    html += "</tbody></table>"
-    return html, total, count_error, count_warn, count_info
+    out += "</tbody></table>"
+    return out, total, count_error, count_warn, count_info
 
 
 class LogsHandler(BaseHTTPRequestHandler):
@@ -430,7 +429,7 @@ class LogsHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    server = HTTPServer(("0.0.0.0", DASHBOARD_PORT), LogsHandler)
+    server = HTTPServer(("127.0.0.1", DASHBOARD_PORT), LogsHandler)
     print(f"  ✅  Logs Dashboard  →  http://localhost:{DASHBOARD_PORT}")
     print(f"      Source: Loki at {LOKI_URL}")
     print(f"      Refreshes every {REFRESH_SECONDS}s  |  Press Ctrl+C to stop\n")
