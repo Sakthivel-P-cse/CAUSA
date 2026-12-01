@@ -26,6 +26,8 @@ THETA_LOW = Thresholds().theta_low  # 0.25 — "quiet but non-zero" (spec §1.1)
 
 
 def clamp01(x: float) -> float:
+    if x != x:
+        return 0.0
     return max(0.0, min(1.0, x))
 
 
