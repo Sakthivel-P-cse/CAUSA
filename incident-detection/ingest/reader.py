@@ -24,7 +24,7 @@ from contracts import (
 
 from .adapters import TelemetryAdapter
 from .clients.loki_client import LokiClient
-from .clients.prometheus_client import PrometheusClient
+from .clients.prometheus_client import NodeSeriesUnavailable, PrometheusClient
 from .clients.tempo_client import TempoClient
 from .service_scope import is_system_infra_host
 from .topology import build_topology, stamp_service_edges
@@ -226,7 +226,11 @@ class TelemetryReader:
                 if is_system_infra_host(host):
                     continue
                 for metric in _INFRA_METRICS:
-                    point = adapter.metric_point(host, metric, window, kind="infra")
+                    try:
+                        point = adapter.metric_point(host, metric, window, kind="infra")
+                    except NodeSeriesUnavailable as exc:
+                        logger.warning("skipping infra %s for %s: %s", metric, host, exc)
+                        continue
                     if point is not None:
                         telemetry.metric_points.append(point)
                         if point.reference:
