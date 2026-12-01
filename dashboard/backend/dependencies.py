@@ -15,8 +15,9 @@ from dashboard.backend.db import DashboardStore
 logger = logging.getLogger(__name__)
 
 _INCIDENT_DETECTION = Path(__file__).resolve().parents[2] / "incident-detection"
-if str(_INCIDENT_DETECTION) not in sys.path:
-    sys.path.insert(0, str(_INCIDENT_DETECTION))
+if str(_INCIDENT_DETECTION) in sys.path:
+    sys.path.remove(str(_INCIDENT_DETECTION))
+sys.path.insert(0, str(_INCIDENT_DETECTION))
 
 
 def _utcnow() -> datetime:
