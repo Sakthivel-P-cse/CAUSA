@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -355,6 +356,8 @@ def classify_with_nim(
     try:
         conf = float(parsed.get("confidence") or 0.0)
     except (TypeError, ValueError):
+        conf = 0.0
+    if not math.isfinite(conf):
         conf = 0.0
     return NimClassifyResult(
         fault_class=fc,
