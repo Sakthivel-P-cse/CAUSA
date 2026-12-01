@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_PROFILE = "otel-demo"
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -214,8 +216,8 @@ def load_profile(profile_name: str | None = None) -> ProfileConfig:
             file_data = json.loads(p.read_text(encoding="utf-8"))
             if isinstance(file_data, dict):
                 base = _deep_update(base, file_data)
-        except Exception:
-            pass
+        except (OSError, ValueError):
+            logger.exception("profile %s is unreadable; using built-in defaults", p)
     base = _apply_env_overrides(base)
     base["name"] = name
     return ProfileConfig.from_dict(base)
