@@ -7,7 +7,15 @@ from pathlib import Path
 from typing import Any
 
 from contracts import RankedResult, RootCauseCandidate
-from remediation.plan_schema import ExactTarget, PlanChange, SLOGate, TypedPlanSpec, fingerprint_payload
+from remediation.plan_schema import (
+    ExactTarget,
+    PlanChange,
+    SLOGate,
+    TypedPlanSpec,
+    cluster_name,
+    fingerprint_payload,
+    is_k8s_name,
+)
 from remediation.policy import risk_tier_for
 from runtime import profile as runtime_profile
 
@@ -40,26 +48,21 @@ SERVICE_SOURCE_MAP = {
 
 
 def _search_roots() -> list[Path]:
-    roots: list[Path] = []
     env = os.getenv("CAUSA_REMEDIATION_REPO", "").strip()
     if env:
         p = Path(env).expanduser().resolve()
         if p.is_dir():
             return [p]
-    causa = Path(__file__).resolve().parents[3]
-    if (causa / "demo-bugs").is_dir():
-        roots.append(causa)
-    demo = Path("/home/bhuvi/PROJECTS/opentelemetry-demo")
-    if demo.is_dir():
-        roots.append(demo)
-    return roots or [causa]
+    return [Path(__file__).resolve().parents[3]]
 
 
 def _resolve_source(node: str) -> tuple[Path | None, str, str]:
     entries = SERVICE_SOURCE_MAP.get(node) or [(f"src/{node}/", f"inspect {node} service")]
     for root in _search_roots():
         for rel, hint in entries:
-            path = root / rel
+            path = (root / rel).resolve()
+            if not path.is_relative_to(root.resolve()):
+                continue
             if path.is_file():
                 return path, rel, hint
             if path.is_dir():
@@ -134,6 +137,8 @@ def _patch_ops(node: str, rel: str) -> list[dict[str, str]]:
             }
         ],
     }
+    if runtime_profile.load_profile().name != "otel-demo":
+        return []
     all_ops = fixes.get(node, [])
     filtered = [op for op in all_ops if str(op.get("path") or "") == rel]
     return filtered
@@ -148,6 +153,13 @@ def propose_code_fix_pr(
     nim_patch: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     conf = float(confidence if confidence is not None else candidate.confidence or 0.0)
+    if not is_k8s_name(candidate.node_id):
+        return {
+            "error": f"invalid service name {candidate.node_id!r}",
+            "executable": False,
+            "evidence_trail": candidate.to_dict(),
+            "summary": "Cannot build code fix plan: invalid service name",
+        }
     path, rel, hint = _resolve_source(candidate.node_id)
     existing = ""
     if path and path.is_file():
@@ -188,7 +200,6 @@ def propose_code_fix_pr(
     risk, approvals = risk_tier_for("code_fix_pr", conf)
     before_fp = fingerprint_payload({"path": rel, "snippet": existing[:800], "node": candidate.node_id})
     patch = {
-        "repo": str(_search_roots()[0]),
         "path": rel,
         "title": title,
         "body": body,
@@ -204,7 +215,7 @@ def propose_code_fix_pr(
         action="code_fix_pr",
         fault_class="AppLogic",
         target=ExactTarget(
-            cluster=os.getenv("CONTEXT") or "kind-gcp-demo-test",
+            cluster=cluster_name(),
             namespace=runtime_profile.remediation_namespace(),
             kind="GitHubPullRequest",
             name=candidate.node_id,

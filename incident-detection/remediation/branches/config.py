@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from typing import Any
 
 from contracts import RootCauseCandidate
@@ -41,20 +40,13 @@ def propose_config_patch(candidate: RootCauseCandidate, *, incident_id: str = ""
         live = read_flagd_config(ns)
         flags = (live.get("doc") or {}).get("flags") or {}
         if not flag_key:
-            for name, body in flags.items():
-                if not isinstance(body, dict):
-                    continue
-                variants = body.get("variants") or {}
-                if "off" in variants and body.get("defaultVariant") != "off":
-                    flag_key = name
-                    break
-        if not flag_key or flag_key not in flags:
+            raise ValueError(f"could not identify the flag from RCA evidence for {candidate.node_id}")
+        if flag_key not in flags or not isinstance(flags[flag_key], dict):
             raise ValueError(f"could not resolve flag key for {candidate.node_id}")
-        body = flags[flag_key]
-        variants = body.get("variants") or {}
-        desired = "off" if "off" in variants else next(iter(variants), None)
-        if desired is None:
-            raise ValueError(f"flag {flag_key} has no variants")
+        variants = flags[flag_key].get("variants") or {}
+        if "off" not in variants:
+            raise ValueError(f"flag {flag_key} has no off variant")
+        desired = "off"
         built = build_flagd_patch_plan(
             flag_key=flag_key,
             desired_variant=str(desired),
