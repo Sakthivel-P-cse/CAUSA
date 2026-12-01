@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Any
 
 from remediation.plan_schema import TypedPlanSpec
@@ -56,15 +55,15 @@ def check_plan_executable(spec: TypedPlanSpec, *, min_confidence: float | None =
         return PolicyDecision(False, f"namespace {spec.target.namespace} not allowed", "namespace_denied")
     node = spec.candidate_node or spec.target.name
     svc_allow = allowlist()
-    if svc_allow and node not in svc_allow and spec.target.name not in svc_allow and spec.target.name != runtime_profile.configmap_name():
-        if spec.action == "config_patch" and spec.target.name == runtime_profile.configmap_name():
-            pass
-        else:
-            return PolicyDecision(False, f"{node} not in allowlist", "allowlist_denied")
+    configmap_patch = (
+        spec.action == "config_patch" and spec.target.name == runtime_profile.configmap_name()
+    )
+    if svc_allow and node not in svc_allow and spec.target.name not in svc_allow and not configmap_patch:
+        return PolicyDecision(False, f"{node} not in allowlist", "allowlist_denied")
     floor = min_confidence
     if floor is None:
         floor = runtime_profile.min_confidence_floor()
-    if spec.confidence < floor and spec.risk_tier != "low":
+    if not spec.confidence >= floor and spec.risk_tier != "low":
         return PolicyDecision(False, f"confidence {spec.confidence:.3f} below floor {floor}", "confidence_low")
     if spec.action in ("scale_restart_cordon",) and not _truthy("CAUSA_REMEDIATION_ALLOW_INFRA"):
         return PolicyDecision(False, "infra actions require CAUSA_REMEDIATION_ALLOW_INFRA=1", "infra_blocked")

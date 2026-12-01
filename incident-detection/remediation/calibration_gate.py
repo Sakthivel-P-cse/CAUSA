@@ -30,7 +30,7 @@ def automation_calibrated(path: Path | None = None) -> bool:
         holdout_n = int(
             ((raw.get("holdout") or {}).get("ranking") or {}).get("n") or 0
         )
-    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+    except (AttributeError, OSError, TypeError, ValueError):
         return False
     minimum = int(os.getenv("CAUSA_AUTO_REMEDIATION_MIN_CALIBRATION_N", "30"))
     holdout_minimum = int(os.getenv("CAUSA_AUTO_REMEDIATION_MIN_HOLDOUT_N", "10"))
