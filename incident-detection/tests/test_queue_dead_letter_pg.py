@@ -1,0 +1,68 @@
+import os
+import uuid
+
+import pytest
+
+DSN = os.getenv("CAUSA_TEST_PG_DSN")
+pytestmark = pytest.mark.skipif(not DSN, reason="CAUSA_TEST_PG_DSN not set")
+
+
+def test_poison_webhook_is_dead_lettered_and_the_queue_moves_on():
+    import psycopg
+
+    from ingest.trigger.state import IncidentStore
+
+    store = IncidentStore(DSN, max_attempts=2)
+    with psycopg.connect(DSN, autocommit=True) as conn:
+        conn.execute("DELETE FROM trigger_webhooks")
+    marker = uuid.uuid4().hex
+    store.enqueue_webhook({"poison": marker})
+    store.enqueue_webhook({"healthy": marker})
+
+    for _ in range(2):
+        with pytest.raises(RuntimeError):
+            with store.claim_webhook() as payload:
+                assert payload == {"poison": marker}
+                raise RuntimeError("cannot process")
+
+    with store.claim_webhook() as payload:
+        assert payload == {"healthy": marker}
+
+    with psycopg.connect(DSN, autocommit=True) as conn:
+        dead = conn.execute(
+            "SELECT attempts, last_error FROM trigger_webhooks_dead WHERE payload->>'poison' = %s",
+            (marker,),
+        ).fetchone()
+        remaining = conn.execute("SELECT count(*) FROM trigger_webhooks").fetchone()[0]
+    assert dead == (2, "cannot process")
+    assert remaining == 0
+    assert store.backlog_stats()["webhooks_dead"] >= 1
+
+
+def test_failing_rca_trigger_is_abandoned_after_the_limit():
+    import psycopg
+
+    from rca.store import TRIGGERS_ABANDONED, RCAStore
+
+    store = RCAStore(connect_factory=lambda: psycopg.connect(DSN, autocommit=True), max_trigger_attempts=2)
+    incident = f"inc-{uuid.uuid4().hex}"
+    with psycopg.connect(DSN, autocommit=True) as conn:
+        conn.execute("DELETE FROM rca_trigger_queue")
+    store.enqueue_trigger([incident])
+    before = TRIGGERS_ABANDONED.value
+
+    def fail(_incident_id):
+        raise LookupError("incident not found")
+
+    for _ in range(2):
+        with pytest.raises(LookupError):
+            store.process_trigger(fail)
+        with psycopg.connect(DSN, autocommit=True) as conn:
+            conn.execute("UPDATE rca_trigger_queue SET lease_until = NULL")
+
+    with psycopg.connect(DSN, autocommit=True) as conn:
+        left = conn.execute(
+            "SELECT count(*) FROM rca_trigger_queue WHERE incident_id = %s", (incident,)
+        ).fetchone()[0]
+    assert left == 0
+    assert TRIGGERS_ABANDONED.value == before + 1
