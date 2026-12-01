@@ -21,6 +21,7 @@ env:
   PGDATABASE: "causa"
   PGUSER: "rca_engine"
   TRIGGER_PORT: "8080"
+  CAUSA_CLUSTER_NAME: "kind-gcp-demo-test"
 
 # In production, point this at a pre-created Secret containing PGPASSWORD.
 existingSecret: ""
