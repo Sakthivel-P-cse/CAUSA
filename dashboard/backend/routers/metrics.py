@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 
 from dashboard.backend.dependencies import get_prometheus, window_bounds
-from dashboard.backend.errors import api_error, raise_upstream_error
+from dashboard.backend.errors import check_time_range, raise_upstream_error
 
 router = APIRouter()
 
@@ -59,14 +59,13 @@ def list_services(prom=Depends(get_prometheus)) -> list[dict[str, Any]]:
 @router.get("/service/{name}/series")
 def service_series(
     name: str,
-    metric: str = Query("error_rate", enum=["error_rate", "latency_p99_ms", "request_rate"]),
+    metric: Literal["error_rate", "latency_p99_ms", "request_rate"] = Query("error_rate"),
     minutes: int = Query(60, ge=5, le=1440),
     start: datetime | None = Query(None),
     end: datetime | None = Query(None),
     prom=Depends(get_prometheus),
 ) -> dict[str, Any]:
-    if start is not None and end is not None and start > end:
-        raise api_error(422, "invalid_time_range", "Start time must not be after end time")
+    check_time_range(start, end)
     start_dt, end_dt = window_bounds(minutes, start, end)
     try:
         if metric == "error_rate":
