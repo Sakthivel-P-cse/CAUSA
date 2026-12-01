@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -14,6 +14,12 @@ import httpx
 from runtime import profile as runtime_profile
 
 logger = logging.getLogger(__name__)
+
+
+def _inside(repo_path: Path, rel: str) -> Path | None:
+    root = repo_path.resolve()
+    target = (root / rel).resolve()
+    return target if target != root and target.is_relative_to(root) else None
 
 
 def _plan_patch(plan_row: dict[str, Any]) -> dict[str, Any]:
@@ -31,7 +37,11 @@ def open_draft_pr(plan_row: dict[str, Any]) -> dict[str, Any]:
     patch = _plan_patch(plan_row)
     node = str(plan_row.get("candidate_node") or "service")
     incident = str(plan_row.get("incident_id") or "unknown")
-    repo_path = Path(str(patch.get("repo") or os.getenv("CAUSA_REMEDIATION_REPO") or "")).expanduser()
+    repo_env = os.getenv("CAUSA_REMEDIATION_REPO", "").strip()
+    if not repo_env:
+        return {"attempted": False, "mode": "github_draft_pr", "status": "failed",
+                "error": "CAUSA_REMEDIATION_REPO is not configured"}
+    repo_path = Path(repo_env).expanduser()
     if not repo_path.is_dir():
         return {"attempted": True, "mode": "github_draft_pr", "status": "failed", "error": f"repo missing: {repo_path}"}
     op_repo = _prepare_repo_for_pr(repo_path)
@@ -51,7 +61,9 @@ def open_draft_pr(plan_row: dict[str, Any]) -> dict[str, Any]:
         body = str(nim_patch.get("body") or body)
         suggested = str(nim_patch.get("diff") or "")
 
-    target = op_repo / rel if rel else None
+    target = _inside(op_repo, rel) if rel else None
+    if rel and target is None:
+        return {"attempted": True, "mode": "github_draft_pr", "status": "failed", "error": f"path escapes repo: {rel}"}
     if target and target.is_file() and suggested.strip().startswith("@@"):
         return {
             "attempted": True,
@@ -70,7 +82,7 @@ def open_draft_pr(plan_row: dict[str, Any]) -> dict[str, Any]:
     elif op_repo.is_dir():
         note_dir = op_repo / ".causa-remediation"
         note_dir.mkdir(parents=True, exist_ok=True)
-        note_path = note_dir / f"{node}-{incident[:12]}.md"
+        note_path = note_dir / re.sub(r"[^A-Za-z0-9._-]", "-", f"{node}-{incident[:12]}.md")
         note_path.write_text(f"# Causa remediation draft\n\n{body}\n\n{suggested[:4000]}\n", encoding="utf-8")
 
     token = os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or _token_from_gh()
@@ -155,7 +167,9 @@ def _apply_file_ops(repo_path: Path, raw_ops: Any) -> dict[str, Any]:
         replace = str(op.get("replace") or "")
         if not rel or not search:
             continue
-        target = repo_path / rel
+        target = _inside(repo_path, rel)
+        if target is None:
+            return {"attempted": True, "ok": False, "error": f"path escapes repo: {rel}"}
         if not target.is_file():
             return {"attempted": True, "ok": False, "error": f"patch target missing: {rel}"}
         text = target.read_text(encoding="utf-8", errors="replace")

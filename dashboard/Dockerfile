@@ -1,4 +1,4 @@
-FROM node:20-alpine AS frontend
+FROM node:22-alpine AS frontend
 WORKDIR /app
 COPY dashboard/frontend/package.json dashboard/frontend/package-lock.json ./
 RUN npm ci
@@ -6,7 +6,12 @@ COPY dashboard/frontend/ ./
 RUN npm run build
 
 FROM python:3.12-slim
+ARG TARGETARCH=amd64
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+  && curl -fsSL -o /usr/local/bin/kubectl https://dl.k8s.io/release/v1.31.0/bin/linux/${TARGETARCH}/kubectl \
+  && chmod +x /usr/local/bin/kubectl \
+  && rm -rf /var/lib/apt/lists/*
 COPY dashboard/backend/requirements.txt /app/dashboard/backend/requirements.txt
 RUN pip install --no-cache-dir -r /app/dashboard/backend/requirements.txt
 COPY dashboard /app/dashboard

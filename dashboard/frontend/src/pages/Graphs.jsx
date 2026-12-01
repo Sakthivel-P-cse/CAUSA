@@ -49,8 +49,6 @@ export default function Graphs() {
   }, [reportItems])
 
   const graphScope = applyDashboardScope(new URLSearchParams(), filters)
-  graphScope.delete('start')
-  graphScope.delete('end')
   const graphUrl = activeTab === 'services'
     ? `/api/graphs/service-dependency?${graphScope}`
     : activeTab === 'infrastructure'

@@ -45,7 +45,8 @@ jobs:
         run: |
           pip install -e ".[dev,trigger]"
           pip install -r requirements-devc.txt
-          pip install pip-audit
+          pip install -r ../dashboard/backend/requirements.txt
+          pip install pip-audit ruff
       - name: Load Causa schema into CI Postgres
         working-directory: ${{ github.workspace }}
         env:
@@ -56,6 +57,25 @@ jobs:
             | psql -h 127.0.0.1 -p 5432 -U causa_ci -d causa_test -v ON_ERROR_STOP=1 -f -
       - name: Python dependency audit
         run: pip-audit
+      - name: Ruff (pyflakes + syntax) on non-test code
+        working-directory: ${{ github.workspace }}
+        run: ruff check --select F,E9 --exclude '**/tests/**,tests/**' .
+      - name: Shellcheck (errors)
+        working-directory: ${{ github.workspace }}
+        run: git ls-files '*.sh' | xargs shellcheck -S error
+      - name: Root test suite (dashboard + legacy kernel)
+        working-directory: ${{ github.workspace }}
+        run: PYTHONPATH=incident-detection:. pytest -q tests
+      - name: Dashboard backend import smoke
+        working-directory: ${{ github.workspace }}
+        run: |
+          PYTHONPATH=incident-detection:. python -P -c "
+          from starlette.testclient import TestClient
+          from dashboard.backend.main import app
+          with TestClient(app) as client:
+              response = client.get('/health')
+              assert response.status_code == 200, response.text
+          "
       - name: Full Python test suite
         # CAUSA_TEST_PG_DSN un-skips the infra-handoff blockers: the ON CONFLICT
         # partial-index clause is exercised against a server that parses it.

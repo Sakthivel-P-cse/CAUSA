@@ -18,8 +18,30 @@ from dashboard.backend.db import _libpq_kv, dsn_from_env, outputs_dir
 
 logger = logging.getLogger(__name__)
 
-TERMINAL = {"succeeded", "failed", "rolled_back", "rejected", "expired"}
+TERMINAL = {"succeeded", "failed", "rolled_back", "rejected", "expired", "superseded"}
 APPROVABLE = {"proposed", "failed", "rolled_back"}
+REJECTABLE = {"proposed", "approved", "failed", "rolled_back"}
+
+
+class StaleStateError(RuntimeError):
+    pass
+
+
+def reapproval_blocked(row: dict[str, Any]) -> bool:
+    if row.get("status") not in ("failed", "rolled_back"):
+        return False
+    result = row.get("apply_result")
+    return not (isinstance(result, dict) and result.get("attempted") is False)
+
+
+def _parse_ts(value: Any) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 def _utcnow() -> datetime:
@@ -153,6 +175,7 @@ class RemediationStore:
         if not force_new:
             existing = self.list_plans(incident_id=incident_id, status="proposed")
             if existing:
+                before = dict(existing[0])
                 row = existing[0]
                 row.update(
                     {
@@ -170,7 +193,8 @@ class RemediationStore:
                         "risk_tier": plan.get("risk_tier"),
                     }
                 )
-                self._update(row)
+                if not self._update(row, expected=before):
+                    return self.get(row["id"]) or before
                 self.add_event(row["id"], "proposed", {"refreshed": True})
                 return row
 
@@ -204,9 +228,26 @@ class RemediationStore:
             "lease_until": None,
             "events": [],
         }
+        proposed_event = {
+            key: (row["details"] or {}).get(key)
+            for key in ("source", "regen_of_plan_id", "parent_plan_id", "nim_prompt_source")
+        }
         if self._dsn:
+            import psycopg
+
             try:
-                with self._connect() as conn:
+                with self._connect() as conn, conn.transaction():
+                    superseded = [
+                        r[0]
+                        for r in conn.execute(
+                            """
+                            UPDATE remediation_plans SET status='superseded', decided_at=NOW()
+                            WHERE incident_id=%s AND status='proposed'
+                            RETURNING id
+                            """,
+                            (incident_id,),
+                        ).fetchall()
+                    ]
                     conn.execute(
                         """
                         INSERT INTO remediation_plans (
@@ -236,42 +277,46 @@ class RemediationStore:
                             row["created_at"],
                         ),
                     )
-                self.add_event(
-                    row["id"],
-                    "proposed",
-                    {
-                        "source": (row["details"] or {}).get("source"),
-                        "regen_of_plan_id": (row["details"] or {}).get("regen_of_plan_id"),
-                        "parent_plan_id": (row["details"] or {}).get("parent_plan_id"),
-                        "nim_prompt_source": (row["details"] or {}).get("nim_prompt_source"),
-                    },
-                )
-                return row
+            except psycopg.errors.UniqueViolation as exc:
+                current = self.list_plans(incident_id=incident_id, status="proposed", limit=1)
+                if current:
+                    return current[0]
+                raise StaleStateError("an identical remediation plan is already in progress") from exc
             except Exception as exc:
                 if not self._allow_file:
                     raise RuntimeError("remediation plan insert failed") from exc
                 logger.warning("pg create proposed failed, development file fallback: %s", exc)
                 self._dsn = None
+            else:
+                for old_id in superseded:
+                    self.add_event(old_id, "superseded", {"by": row["id"]})
+                self.add_event(row["id"], "proposed", proposed_event)
+                return row
         rows = self._load_file()
+        superseded = []
+        for existing in rows:
+            if existing.get("incident_id") == incident_id and existing.get("status") == "proposed":
+                existing["status"] = "superseded"
+                existing["decided_at"] = row["created_at"]
+                superseded.append(existing["id"])
         rows.insert(0, row)
         self._save_file(rows)
-        self.add_event(
-            row["id"],
-            "proposed",
-            {
-                "source": (row["details"] or {}).get("source"),
-                "regen_of_plan_id": (row["details"] or {}).get("regen_of_plan_id"),
-                "parent_plan_id": (row["details"] or {}).get("parent_plan_id"),
-                "nim_prompt_source": (row["details"] or {}).get("nim_prompt_source"),
-            },
-        )
+        for old_id in superseded:
+            self.add_event(old_id, "superseded", {"by": row["id"]})
+        self.add_event(row["id"], "proposed", proposed_event)
         return row
 
-    def _update(self, row: dict[str, Any]) -> None:
+    def _update(self, row: dict[str, Any], *, expected: dict[str, Any] | None = None) -> bool:
+        guard_sql = ""
+        guard_params: tuple[Any, ...] = ()
+        if expected is not None:
+            spec = expected.get("plan_spec")
+            guard_sql = " AND status=%s AND plan_spec IS NOT DISTINCT FROM %s::jsonb"
+            guard_params = (expected.get("status"), json.dumps(spec) if spec is not None else None)
         if self._dsn:
             try:
                 with self._connect() as conn:
-                    conn.execute(
+                    cur = conn.execute(
                         """
                         UPDATE remediation_plans SET
                             candidate_node=%s, fault_class=%s, action=%s, depth=%s,
@@ -280,8 +325,7 @@ class RemediationStore:
                             risk_tier=%s, status=%s, decided_at=%s, decided_by=%s,
                             apply_result=%s::jsonb, report_id=%s,
                             claimed_by=%s, claimed_at=%s, lease_until=%s
-                        WHERE id=%s
-                        """,
+                        WHERE id=%s""" + guard_sql,
                         (
                             row.get("candidate_node"),
                             row.get("fault_class"),
@@ -303,9 +347,10 @@ class RemediationStore:
                             row.get("claimed_at"),
                             row.get("lease_until"),
                             row["id"],
+                            *guard_params,
                         ),
                     )
-                return
+                return cur.rowcount > 0
             except Exception as exc:
                 logger.warning("pg update failed: %s", exc)
                 if not self._allow_file:
@@ -314,9 +359,15 @@ class RemediationStore:
         rows = self._load_file()
         for i, existing in enumerate(rows):
             if existing.get("id") == row["id"]:
+                if expected is not None and (
+                    existing.get("status") != expected.get("status")
+                    or existing.get("plan_spec") != expected.get("plan_spec")
+                ):
+                    return False
                 rows[i] = {**existing, **row}
-                break
-        self._save_file(rows)
+                self._save_file(rows)
+                return True
+        return False
 
     def get(self, plan_id: str) -> dict[str, Any] | None:
         if self._dsn:
@@ -459,10 +510,13 @@ class RemediationStore:
         *,
         decided_by: str | None = None,
         apply_result: dict[str, Any] | None = None,
+        expected: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         row = self.get(plan_id)
         if not row:
             return None
+        if expected is not None:
+            row["plan_spec"] = expected.get("plan_spec")
         row["status"] = status
         if status in ("approved", "rejected", "succeeded", "failed", "rolled_back", "expired"):
             row["decided_at"] = _iso()
@@ -472,7 +526,8 @@ class RemediationStore:
                 row["decided_by"] = "operator"
         if apply_result is not None:
             row["apply_result"] = apply_result
-        self._update(row)
+        if not self._update(row, expected=expected):
+            raise StaleStateError(f"plan {plan_id} changed concurrently; reload and retry")
         self.add_event(plan_id, status, apply_result or {"decided_by": row.get("decided_by")})
         return self.get(plan_id)
 
@@ -486,6 +541,15 @@ class RemediationStore:
                 with psycopg.connect(self._dsn) as conn:
                     conn.autocommit = False
                     with conn.cursor() as cur:
+                        cur.execute(
+                            """
+                            UPDATE remediation_plans SET status='expired', decided_at=NOW()
+                            WHERE status IN ('proposed', 'approved')
+                              AND expires_at IS NOT NULL AND expires_at < NOW()
+                            RETURNING id
+                            """
+                        )
+                        expired_ids = [r[0] for r in cur.fetchall()]
                         cur.execute(
                             """
                             UPDATE remediation_plans SET
@@ -510,6 +574,7 @@ class RemediationStore:
                         found = cur.fetchone()
                         if not found:
                             conn.commit()
+                            self._record_expired(expired_ids)
                             return None
                         plan_id = found[0]
                         cur.execute(
@@ -521,6 +586,7 @@ class RemediationStore:
                             (worker_id, now.isoformat(), lease_until.isoformat(), plan_id),
                         )
                         conn.commit()
+                self._record_expired(expired_ids)
                 self.add_event(plan_id, "claimed", {"worker_id": worker_id, "lease_until": lease_until.isoformat()})
                 return self.get(plan_id)
             except Exception as exc:
@@ -530,15 +596,17 @@ class RemediationStore:
 
         rows = self._load_file()
         changed = False
+        expired_ids: list[str] = []
         for row in rows:
             status = row.get("status")
-            lease = row.get("lease_until")
-            lease_dt = None
-            if lease:
-                try:
-                    lease_dt = datetime.fromisoformat(str(lease).replace("Z", "+00:00"))
-                except ValueError:
-                    lease_dt = None
+            plan_expiry = _parse_ts(row.get("expires_at"))
+            if status in ("proposed", "approved") and plan_expiry is not None and plan_expiry < now:
+                row["status"] = "expired"
+                row["decided_at"] = _iso(now)
+                expired_ids.append(row["id"])
+                changed = True
+                continue
+            lease_dt = _parse_ts(row.get("lease_until"))
             expired = lease_dt is None or lease_dt < now
             if status in ("executing", "observing") and expired:
                 row["status"] = "failed"
@@ -558,11 +626,17 @@ class RemediationStore:
                 row["claimed_at"] = _iso(now)
                 row["lease_until"] = _iso(lease_until)
                 self._save_file(rows)
+                self._record_expired(expired_ids)
                 self.add_event(row["id"], "claimed", {"worker_id": worker_id})
                 return row
         if changed:
             self._save_file(rows)
+        self._record_expired(expired_ids)
         return None
+
+    def _record_expired(self, plan_ids: list[str]) -> None:
+        for plan_id in plan_ids:
+            self.add_event(plan_id, "expired", {"reason": "plan expired before execution"})
 
     def heartbeat(self, plan_id: str, worker_id: str, *, lease_seconds: int = 300) -> None:
         lease_until = _utcnow() + timedelta(seconds=lease_seconds)

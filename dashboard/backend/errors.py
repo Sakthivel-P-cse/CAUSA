@@ -1,12 +1,20 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import NoReturn
 
 import httpx
 from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
+
+
+def check_time_range(start: datetime | None, end: datetime | None) -> None:
+    if any(value is not None and value.utcoffset() is None for value in (start, end)):
+        raise api_error(422, "invalid_time_range", "Time bounds must include a timezone")
+    if start is not None and end is not None and start > end:
+        raise api_error(422, "invalid_time_range", "Start time must not be after end time")
 
 
 def api_error(status_code: int, code: str, message: str) -> HTTPException:

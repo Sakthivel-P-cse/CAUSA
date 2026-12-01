@@ -11,6 +11,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.append(str(REPO_ROOT))
+
 
 def test_operator_state_survives_processes_and_honors_database_errors(monkeypatch):
     if not all(shutil.which(command) for command in ('initdb', 'pg_ctl')):
@@ -31,7 +35,7 @@ def test_operator_state_survives_processes_and_honors_database_errors(monkeypatc
         run('pg_ctl', '-D', data, '-l', str(Path(directory)/'server.log'), '-o', f"-k {directory} -h ''", '-w', 'start')
         try:
             admin = make_conninfo(host=directory, dbname='postgres')
-            root = Path(__file__).resolve().parents[1]
+            root = REPO_ROOT
             statements = []
             for name in ('configmap.yaml', 'schema-migrate-job.yaml'):
                 text = (root/'incident-detection/helm/postgres/templates'/name).read_text()
@@ -56,7 +60,10 @@ def test_operator_state_survives_processes_and_honors_database_errors(monkeypatc
             assert snoozed['acked_at'] == first['acked_at']
             assert snoozed['snoozed_until'] is not None
             code = 'import json; from dashboard.backend.ack_store import get_ack; print(json.dumps(get_ack("incident")))'
-            child = json.loads(run(sys.executable, '-c', code).stdout)
+            child_env = {**os.environ, 'PYTHONPATH': os.pathsep.join(p for p in sys.path if p)}
+            child = json.loads(subprocess.run(
+                (sys.executable, '-c', code), check=True, capture_output=True, text=True, env=child_env,
+            ).stdout)
             assert child == snoozed
             with ThreadPoolExecutor(max_workers=4) as pool:
                 list(pool.map(lambda n: ack_store.ack_incident('concurrent', by=str(n)), range(8)))

@@ -43,7 +43,7 @@ export default function RemediationQueue() {
   if (error && !data) return <ErrorMsg error={error} />
 
   const queueItems = items.filter(p => !status || p.status === status)
-  const historyItems = items.filter(p => ['succeeded', 'failed', 'approved', 'claimed', 'executing', 'observing', 'rolled_back', 'rejected', 'expired'].includes(p.status))
+  const historyItems = items.filter(p => ['succeeded', 'failed', 'approved', 'claimed', 'executing', 'observing', 'rolled_back', 'rejected', 'expired', 'superseded'].includes(p.status))
 
   return (
     <div className="watchdog-page">
@@ -73,7 +73,7 @@ export default function RemediationQueue() {
       </section>
 
       <div className="chip-row remediation-actions">
-        {['', 'proposed', 'approved', 'executing', 'observing', 'succeeded', 'failed', 'rejected', 'rolled_back'].map(s => (
+        {['', 'proposed', 'approved', 'executing', 'observing', 'succeeded', 'failed', 'rejected', 'rolled_back', 'expired', 'superseded'].map(s => (
           <button
             key={s || 'all'}
             type="button"

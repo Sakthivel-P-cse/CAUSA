@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import logging
-import os
 from typing import Any
 
 from contracts import RootCauseCandidate
-from remediation.plan_schema import ExactTarget, PlanChange, SLOGate, TypedPlanSpec, fingerprint_payload
+from remediation.plan_schema import (
+    ExactTarget,
+    PlanChange,
+    SLOGate,
+    TypedPlanSpec,
+    cluster_name,
+    fingerprint_payload,
+)
 from remediation.policy import risk_tier_for
 from runtime import profile as runtime_profile
 
@@ -33,7 +39,7 @@ def propose_rollback(candidate: RootCauseCandidate, *, incident_id: str = "", co
             action="rollback_to_last_good",
             fault_class="Dependency",
             target=ExactTarget(
-                cluster=os.getenv("CONTEXT") or os.getenv("KUBECTL_CONTEXT") or "kind-gcp-demo-test",
+                cluster=cluster_name(),
                 namespace=ns,
                 kind=target_kind,
                 name=candidate.node_id,

@@ -12,12 +12,15 @@ was the single biggest gap in the previous version.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
 
 from contracts import SpanKind, TraceSpan
+
+_TRACE_ID = re.compile(r"[0-9a-fA-F]{1,32}")
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +106,8 @@ class TempoClient:
         Fetch a complete trace and return all spans as TraceSpan objects.
         Raises httpx.HTTPStatusError if the trace does not exist.
         """
+        if not _TRACE_ID.fullmatch(trace_id or ""):
+            raise ValueError(f"invalid trace id {trace_id!r}")
         resp = self._http.get(f"{self._base}/api/traces/{trace_id}")
         resp.raise_for_status()
         return self._parse_spans(resp.json())

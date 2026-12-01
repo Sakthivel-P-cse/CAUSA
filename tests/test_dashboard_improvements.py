@@ -65,7 +65,7 @@ class DashboardImprovements(unittest.TestCase):
         from dashboard.backend.routers.stats import get_stats
         store = MagicMock()
         store.list_incidents_joined.return_value = []
-        with patch('dashboard.backend.routers.stats.get_acks', return_value={}), patch('dashboard.backend.routers.stats.RemediationStore') as rem:
+        with patch('dashboard.backend.routers.stats.get_acks', return_value={}), patch('dashboard.backend.routers.stats.get_rem_store') as rem:
             rem.return_value.stats.return_value = {'by_status': {'succeeded': 2, 'failed': 1, 'rolled_back': 1}}
             result = get_stats(service=None, minutes=60, start=None, end=None, store=store)
             self.assertEqual(result['remediation_success_rate'], .5)

@@ -19,9 +19,11 @@ from dashboard.backend.ack_store import (
 from dashboard.backend.app_scope import is_app_scope_incident
 from dashboard.backend.dependencies import get_store
 from dashboard.backend.db import DashboardStore
-from dashboard.backend.errors import api_error, raise_database_error
+from dashboard.backend.errors import api_error, check_time_range, raise_database_error
 
 router = APIRouter()
+
+_MAX_SNOOZE_MINUTES = 7 * 24 * 60
 
 
 def _matches(
@@ -147,8 +149,7 @@ def list_incidents(
     end: datetime | None = Query(None),
     store: DashboardStore = Depends(get_store),
 ) -> dict[str, Any]:
-    if any(value is not None and value.utcoffset() is None for value in (start, end)):
-        raise api_error(422, "invalid_time_range", "Time bounds must include a timezone")
+    check_time_range(start, end)
     items = store.list_incidents_joined()
     filtered = [
         i
@@ -253,13 +254,20 @@ def history_detail(
 
 @router.get("/stream")
 async def stream_incidents(request: Request, store: DashboardStore = Depends(get_store)):
+    def snapshot() -> list[dict[str, Any]]:
+        acks = get_acks()
+        return [
+            _list_item(i, acks)
+            for i in store.list_incidents_joined()
+            if is_app_scope_incident(i)
+        ]
+
     async def event_gen():
         last = ""
         while True:
             if await request.is_disconnected():
                 break
-            acks = get_acks()
-            items = [_list_item(i, acks) for i in store.list_incidents_joined()]
+            items = await asyncio.to_thread(snapshot)
             active = [i for i in items if i.get("lifecycle") in {"active", "investigating"}]
             payload = json.dumps({"active": len(active), "items": active[:20]})
             if payload != last:
@@ -311,7 +319,7 @@ def post_ack(
     if not item:
         raise api_error(404, "not_found", "Report not found")
     key = str(item.get("incident_id") or item.get("id") or report_id)
-    by = str((body or {}).get("acked_by") or "operator")
+    by = str((body or {}).get("acked_by") or "operator")[:200]
     try:
         row = ack_incident(key, by=by)
     except Exception as exc:
@@ -333,7 +341,11 @@ def post_snooze(
         minutes = int((body or {}).get("minutes") or 60)
     except (TypeError, ValueError, OverflowError):
         raise api_error(422, "invalid_duration", "Minutes must be an integer")
-    by = str((body or {}).get("acked_by") or "operator")
+    if not 1 <= minutes <= _MAX_SNOOZE_MINUTES:
+        raise api_error(
+            422, "invalid_duration", f"Minutes must be between 1 and {_MAX_SNOOZE_MINUTES}"
+        )
+    by = str((body or {}).get("acked_by") or "operator")[:200]
     try:
         row = snooze_incident(key, minutes=minutes, by=by)
     except Exception as exc:
@@ -351,6 +363,8 @@ def post_feedback(
     if verdict not in {"accepted", "rejected"}:
         raise api_error(422, "invalid_verdict", "verdict must be accepted or rejected")
     notes = body.get("notes")
+    if notes is not None and (not isinstance(notes, str) or len(notes) > 4000):
+        raise api_error(422, "invalid_notes", "notes must be a string of at most 4000 characters")
     try:
         updated = store.update_feedback(report_id, verdict=verdict, notes=notes)
     except Exception as exc:

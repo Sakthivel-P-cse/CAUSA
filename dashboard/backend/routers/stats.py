@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -9,8 +10,9 @@ from fastapi import APIRouter, Depends, Query
 from dashboard.backend.ack_store import get_acks, lifecycle_for, merge_ack_fields
 from dashboard.backend.dependencies import get_store
 from dashboard.backend.db import DashboardStore
-from dashboard.backend.remediation_store import RemediationStore
+from dashboard.backend.routers.remediation import get_rem_store
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -109,7 +111,11 @@ def get_stats(
                 }
             )
 
-    rem = RemediationStore().stats()
+    try:
+        rem = get_rem_store().stats()
+    except Exception:
+        logger.exception("remediation stats unavailable")
+        rem = {}
     counts = rem.get("by_status", {})
     decided = sum(int(counts.get(status, 0)) for status in ("succeeded", "failed", "rolled_back"))
     rate = (int(counts.get("succeeded", 0)) / decided) if decided else None

@@ -36,6 +36,7 @@ export default function IncidentInbox() {
   const [selected, setSelected] = useState(() => new Set())
   const [cursor, setCursor] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [bulkError, setBulkError] = useState(null)
   const [now, setNow] = useState(() => Date.now())
   const limit = 25
   const streamStatus = useIncidentStream(true)
@@ -139,6 +140,7 @@ export default function IncidentInbox() {
 
   async function bulk(action) {
     setBusy(true)
+    setBulkError(null)
     try {
       for (const id of selected) {
         if (action === 'ack') {
@@ -151,8 +153,10 @@ export default function IncidentInbox() {
         }
       }
       setSelected(new Set())
-      await reload()
+    } catch (err) {
+      setBulkError(err?.message || String(err))
     } finally {
+      await reload()
       setBusy(false)
     }
   }
@@ -215,6 +219,7 @@ export default function IncidentInbox() {
           <Button variant="ghost" onClick={() => setSelected(new Set())}>Clear</Button>
         </div>
       )}
+      {bulkError && <ErrorMsg error={bulkError} />}
 
       <div className="incident-layout">
         <FacetPanel

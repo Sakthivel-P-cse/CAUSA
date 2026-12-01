@@ -13,6 +13,7 @@ export async function apiFetch(path, { method = 'GET', body, signal, headers } =
     signal,
     headers: {
       Accept: 'application/json',
+      'X-Causa-Request': '1',
       ...(body ? { 'Content-Type': 'application/json' } : {}),
       ...headers,
     },
@@ -33,6 +34,7 @@ export async function apiFetch(path, { method = 'GET', body, signal, headers } =
   if (!response.ok) {
     const detail = data?.detail
     const message =
+      (Array.isArray(detail) && detail[0]?.msg) ||
       (typeof detail === 'object' && detail?.message) ||
       (typeof detail === 'string' && detail) ||
       response.statusText ||
