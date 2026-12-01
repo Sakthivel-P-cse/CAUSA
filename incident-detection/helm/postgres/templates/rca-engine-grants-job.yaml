@@ -1,3 +1,6 @@
+{{- if and .Values.production (not .Values.auth.existingSecret) }}
+{{- fail "production requires auth.existingSecret with postgres-password, remediator-password, rca-engine-password and eval-password keys" }}
+{{- end }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -47,6 +50,16 @@ spec:
                 secretKeyRef:
                   name: {{ include "postgres.secretName" . }}
                   key: remediator-password
+            - name: RCA_ENGINE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "postgres.secretName" . }}
+                  key: rca-engine-password
+            - name: EVAL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "postgres.secretName" . }}
+                  key: eval-password
           command: ["/bin/sh", "-ec"]
           args:
             - |
@@ -64,7 +77,9 @@ spec:
                 --username={{ .Values.auth.username | quote }} \
                 --dbname={{ .Values.auth.database | quote }} \
                 --set=ON_ERROR_STOP=1 \
-                --set=remediator_password="$REMEDIATOR_PASSWORD" <<'SQL'
+                --set=remediator_password="$REMEDIATOR_PASSWORD" \
+                --set=rca_engine_password="$RCA_ENGINE_PASSWORD" \
+                --set=eval_password="$EVAL_PASSWORD" <<'SQL'
               SELECT format(
                   'CREATE ROLE causa_remediator LOGIN PASSWORD %L',
                   :'remediator_password'
@@ -74,16 +89,22 @@ spec:
               ) \gexec
               ALTER ROLE causa_remediator PASSWORD :'remediator_password';
 
-              DO $$$$
-              BEGIN
-                  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rca_engine') THEN
-                      CREATE ROLE rca_engine LOGIN PASSWORD 'rca_engine';
-                  END IF;
-                  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'causa_eval') THEN
-                      CREATE ROLE causa_eval LOGIN PASSWORD 'causa_eval';
-                  END IF;
-              END
-              $$$$;
+              SELECT format(
+                  'CREATE ROLE rca_engine LOGIN PASSWORD %L',
+                  :'rca_engine_password'
+              )
+              WHERE NOT EXISTS (
+                  SELECT 1 FROM pg_roles WHERE rolname = 'rca_engine'
+              ) \gexec
+              ALTER ROLE rca_engine PASSWORD :'rca_engine_password';
+              SELECT format(
+                  'CREATE ROLE causa_eval LOGIN PASSWORD %L',
+                  :'eval_password'
+              )
+              WHERE NOT EXISTS (
+                  SELECT 1 FROM pg_roles WHERE rolname = 'causa_eval'
+              ) \gexec
+              ALTER ROLE causa_eval PASSWORD :'eval_password';
 
               REVOKE ALL ON SCHEMA groundtruth FROM PUBLIC;
               REVOKE ALL ON ALL TABLES IN SCHEMA groundtruth FROM PUBLIC;

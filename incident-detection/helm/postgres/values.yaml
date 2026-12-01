@@ -2,6 +2,8 @@
 # postgres/values.yaml — Default (dev) values
 # ============================================================
 
+production: false
+
 image:
   repository: postgres
   tag: "16-alpine"
@@ -15,6 +17,8 @@ auth:
   # In prod this field is ignored; secret must be pre-created.
   password: "causa_dev_pass"
   remediatorPassword: "causa_remediator_dev"
+  rcaEnginePassword: "rca_engine"
+  evalPassword: "causa_eval"
   # Name of a pre-existing Kubernetes Secret that carries
   # POSTGRES_PASSWORD (optional — used in prod).
   existingSecret: ""
