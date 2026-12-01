@@ -4,12 +4,37 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from runtime import profile as runtime_profile
+
+
+DEFAULT_CLUSTER = "kind-gcp-demo-test"
+
+
+def configured_cluster_name() -> str | None:
+    return (
+        os.getenv("CAUSA_CLUSTER_NAME")
+        or os.getenv("CONTEXT")
+        or os.getenv("KUBECTL_CONTEXT")
+        or None
+    )
+
+
+def cluster_name() -> str:
+    return configured_cluster_name() or DEFAULT_CLUSTER
+
+
+_K8S_NAME = re.compile(r"[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?")
+
+
+def is_k8s_name(value: str) -> bool:
+    return bool(_K8S_NAME.fullmatch(value))
 
 
 def _utcnow() -> datetime:
@@ -114,7 +139,7 @@ class TypedPlanSpec:
         change_raw = raw.get("change") or {}
         gates_raw = raw.get("slo_gates") or {}
         target = ExactTarget(
-            cluster=str(target_raw.get("cluster") or "kind-gcp-demo-test"),
+            cluster=str(target_raw.get("cluster") or DEFAULT_CLUSTER),
             namespace=str(target_raw.get("namespace") or runtime_profile.remediation_namespace()),
             kind=str(target_raw.get("kind") or "ConfigMap"),
             name=str(target_raw.get("name") or ""),
@@ -124,6 +149,8 @@ class TypedPlanSpec:
         )
         if not target.name:
             raise ValueError("plan target.name is required")
+        if not is_k8s_name(target.name) or not is_k8s_name(target.namespace):
+            raise ValueError("plan target name/namespace must be valid Kubernetes names")
         change = PlanChange(
             description=str(change_raw.get("description") or ""),
             patch=dict(change_raw.get("patch") or {}),

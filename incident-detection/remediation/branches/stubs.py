@@ -7,7 +7,14 @@ import os
 from typing import Any
 
 from contracts import FaultClass, RootCauseCandidate
-from remediation.plan_schema import ExactTarget, PlanChange, SLOGate, TypedPlanSpec, fingerprint_payload
+from remediation.plan_schema import (
+    ExactTarget,
+    PlanChange,
+    SLOGate,
+    TypedPlanSpec,
+    cluster_name,
+    fingerprint_payload,
+)
 from remediation.policy import risk_tier_for
 from runtime import profile as runtime_profile
 
@@ -76,7 +83,7 @@ def propose_resource_scale(
             action="scale_up",
             fault_class="Resource",
             target=ExactTarget(
-                cluster=os.getenv("CONTEXT") or os.getenv("KUBECTL_CONTEXT") or "kind-gcp-demo-test",
+                cluster=cluster_name(),
                 namespace=ns,
                 kind=str(live.get("kind") or "Deployment"),
                 name=candidate.node_id,
@@ -148,7 +155,7 @@ def propose_infra_recovery(
             action="scale_restart_cordon",
             fault_class="Infra",
             target=ExactTarget(
-                cluster=os.getenv("CONTEXT") or os.getenv("KUBECTL_CONTEXT") or "kind-gcp-demo-test",
+                cluster=cluster_name(),
                 namespace=ns,
                 kind=str(live.get("kind") or "Deployment"),
                 name=candidate.node_id,
@@ -220,7 +227,7 @@ def propose_data_recovery(
             action="restart_data_path",
             fault_class="Data",
             target=ExactTarget(
-                cluster=os.getenv("CONTEXT") or os.getenv("KUBECTL_CONTEXT") or "kind-gcp-demo-test",
+                cluster=cluster_name(),
                 namespace=ns,
                 kind=str(live.get("kind") or "Deployment"),
                 name=candidate.node_id,
