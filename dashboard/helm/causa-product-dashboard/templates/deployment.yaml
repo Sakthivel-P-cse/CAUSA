@@ -20,6 +20,7 @@ spec:
       labels:
         app: {{ include "causa-product-dashboard.name" . }}
     spec:
+      serviceAccountName: {{ include "causa-product-dashboard.name" . }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -53,6 +54,8 @@ spec:
               value: {{ .Values.env.PGDATABASE | quote }}
             - name: PGUSER
               value: {{ .Values.env.PGUSER | quote }}
+            - name: CAUSA_CLUSTER_NAME
+              value: {{ .Values.env.CAUSA_CLUSTER_NAME | quote }}
             - name: PGPASSWORD
               valueFrom:
                 secretKeyRef:
@@ -62,6 +65,11 @@ spec:
               value: "0"
             - name: CAUSA_REMEDIATION_AUTO_APPLY
               value: "0"
+            - name: KUBECACHEDIR
+              value: /tmp/kube-cache
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           readinessProbe:
             httpGet:
               path: /api/health
@@ -76,6 +84,9 @@ spec:
             periodSeconds: 20
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
