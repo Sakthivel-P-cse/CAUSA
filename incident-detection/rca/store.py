@@ -164,6 +164,7 @@ class RCAStore:
                     logger.error(
                         "Abandoned RCA trigger %s after %d attempts: %s", row[0], attempts[0], exc
                     )
+                    self._record_abandoned(conn, row[0], str(exc))
             raise
         finally:
             stop.set()
@@ -173,6 +174,20 @@ class RCAStore:
                          (row[0], token))
         return True
 
+    def _record_abandoned(self, conn, incident_id: str, reason: str) -> None:
+        try:
+            conn.execute(
+                """
+                INSERT INTO rca_reports (
+                    triggered_at, incident_id, root_cause_summary, origin_candidates,
+                    amplifier_nodes, blast_radius, anomaly_scores, evidence, timeline
+                ) VALUES (NOW(), %s, %s, '[]', '[]', '[]', '{}', '[]', '[]')
+                ON CONFLICT (incident_id) WHERE incident_id IS NOT NULL DO NOTHING
+                """,
+                (incident_id, f"RCA abstained: processing_failed ({reason[:200]})"),
+            )
+        except Exception:
+            logger.exception("Could not record abandoned abstain report for %s", incident_id)
     def load_incident(self, incident_id: str) -> IncidentState:
         with self._connect() as conn:
             row = conn.execute(
