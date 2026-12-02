@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from dashboard.backend.dependencies import dashboard_lifespan
+from dashboard.backend.identity import operator_identity, trusted_identity_header
 from dashboard.backend.routers import alerts, graphs, incidents, logs, metrics, remediation, stats, traces
 
 app = FastAPI(title="Causa Dashboard", lifespan=dashboard_lifespan)
@@ -64,6 +65,15 @@ app.include_router(remediation.router, prefix="/api/remediation", tags=["remedia
 @app.get("/health")
 def health():
     return {"status": "alive", "service": "causa-dashboard"}
+
+
+@app.get("/api/whoami")
+def whoami(request: Request):
+    identity = operator_identity(request)
+    return {
+        "identity": identity,
+        "authenticated": trusted_identity_header() is not None,
+    }
 
 
 @app.get("/api/health")

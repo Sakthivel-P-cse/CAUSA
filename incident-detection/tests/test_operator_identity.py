@@ -57,3 +57,17 @@ def test_unconfigured_identity_is_marked_unauthenticated(rem, monkeypatch):
     response = TestClient(app).post(f"/api/remediation/plans/{plan_id}/reject", json={"decided_by": "bob"})
     assert response.status_code == 200
     assert rem.get(plan_id)["decided_by"] == "unauthenticated:bob"
+
+
+def test_whoami_reports_the_proxy_identity(monkeypatch):
+    monkeypatch.setenv("CAUSA_TRUSTED_IDENTITY_HEADER", "X-Auth-Request-Email")
+    client = TestClient(app)
+    assert client.get("/api/whoami").status_code == 401
+    body = client.get("/api/whoami", headers={"X-Auth-Request-Email": "alice@example.org"}).json()
+    assert body == {"identity": "alice@example.org", "authenticated": True}
+
+
+def test_whoami_without_a_proxy_is_unauthenticated(monkeypatch):
+    monkeypatch.delenv("CAUSA_TRUSTED_IDENTITY_HEADER", raising=False)
+    body = TestClient(app).get("/api/whoami").json()
+    assert body == {"identity": "unauthenticated:operator", "authenticated": False}
