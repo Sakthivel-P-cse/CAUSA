@@ -80,3 +80,14 @@ def test_automation_never_approves_a_plan_needing_humans(monkeypatch):
     decision = check_plan_executable(spec, for_auto=True)
     assert not decision.allowed
     assert decision.code == "needs_approvals"
+
+
+def test_only_listed_approvers_can_approve(rem, monkeypatch):
+    monkeypatch.setenv("CAUSA_APPROVERS", "alice@example.org,bob@example.org")
+    plan_id = rem.create_proposed({"incident_id": "inc-roles", "plan_spec": SPEC})["id"]
+    client = TestClient(app)
+
+    outsider = _approve(client, plan_id, "mallory@example.org")
+    assert outsider.status_code == 403
+    assert outsider.json()["detail"]["code"] == "not_an_approver"
+    assert rem.get(plan_id)["status"] == "proposed"

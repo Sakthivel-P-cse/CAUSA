@@ -311,6 +311,9 @@ def approve(
             raise api_error(403, "infra_blocked", "infra actions are approval-only / not executable")
 
     decided_by = operator_identity(request, body.decided_by)
+    allowed = {name.strip() for name in os.getenv("CAUSA_APPROVERS", "").split(",") if name.strip()}
+    if allowed and decided_by not in allowed:
+        raise api_error(403, "not_an_approver", f"{decided_by} is not in CAUSA_APPROVERS")
     required = _required_approvals(row)
     if required > 1:
         voters = _approvers(row)
