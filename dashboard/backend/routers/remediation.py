@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from dashboard.backend.dependencies import get_store
@@ -280,6 +281,24 @@ def approve(
             raise api_error(403, "infra_blocked", "infra actions are approval-only / not executable")
 
     decided_by = operator_identity(request, body.decided_by)
+    required = _required_approvals(row)
+    if required > 1:
+        voters = _approvers(row)
+        if decided_by in voters:
+            raise api_error(409, "already_voted", f"{decided_by} has already approved this plan")
+        rem.add_event(plan_id, "approval_vote", {"decided_by": decided_by})
+        count = len(voters | {decided_by})
+        if count < required:
+            return JSONResponse(
+                status_code=202,
+                content={
+                    "plan": row,
+                    "status": "pending_approvals",
+                    "approvals": count,
+                    "required": required,
+                    "message": f"Approval recorded; {required - count} more approval(s) needed",
+                },
+            )
     try:
         updated = rem.set_status(plan_id, "approved", decided_by=decided_by, expected=row)
     except StaleStateError as exc:
@@ -288,6 +307,21 @@ def approve(
     return {
         "plan": updated,
         "message": "Plan approved; remediation worker will claim and execute",
+    }
+
+
+def _required_approvals(row: dict[str, Any]) -> int:
+    raw = row.get("plan_spec") or (row.get("details") or {}).get("plan_spec") or {}
+    spec_value = int(raw.get("required_approvals") or 1) if isinstance(raw, dict) else 1
+    floor = int(os.getenv("CAUSA_MIN_APPROVALS", "1") or 1)
+    return max(1, spec_value, floor)
+
+
+def _approvers(row: dict[str, Any]) -> set[str]:
+    return {
+        str((event.get("payload") or {}).get("decided_by"))
+        for event in row.get("events") or []
+        if event.get("event_type") == "approval_vote"
     }
 
 
