@@ -66,3 +66,8 @@ def test_failing_rca_trigger_is_abandoned_after_the_limit():
         ).fetchone()[0]
     assert left == 0
     assert TRIGGERS_ABANDONED.value == before + 1
+    with psycopg.connect(DSN, autocommit=True) as conn:
+        summary = conn.execute(
+            "SELECT root_cause_summary FROM rca_reports WHERE incident_id = %s", (incident,)
+        ).fetchone()
+    assert summary and summary[0].startswith("RCA abstained: processing_failed")
