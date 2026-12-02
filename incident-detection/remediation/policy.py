@@ -51,6 +51,8 @@ def check_plan_executable(spec: TypedPlanSpec, *, min_confidence: float | None =
         return ks
     if spec.is_expired():
         return PolicyDecision(False, f"plan expired at {spec.expires_at}", "expired")
+    if for_auto and spec.required_approvals > 1:
+        return PolicyDecision(False, "plan requires human approvals", "needs_approvals")
     if spec.target.namespace not in allowed_namespaces():
         return PolicyDecision(False, f"namespace {spec.target.namespace} not allowed", "namespace_denied")
     node = spec.candidate_node or spec.target.name
