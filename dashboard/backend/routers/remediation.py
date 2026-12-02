@@ -5,12 +5,13 @@ import sys
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field, field_validator
 
 from dashboard.backend.dependencies import get_store
 from dashboard.backend.db import DashboardStore
 from dashboard.backend.errors import api_error
+from dashboard.backend.identity import operator_identity
 from dashboard.backend.remediation_store import (
     APPROVABLE,
     REJECTABLE,
@@ -234,6 +235,7 @@ def regenerate(
 
 @router.post("/plans/{plan_id}/approve")
 def approve(
+    request: Request,
     plan_id: str,
     body: DecisionBody | None = None,
     rem: RemediationStore = Depends(get_rem_store),
@@ -277,7 +279,7 @@ def approve(
         ):
             raise api_error(403, "infra_blocked", "infra actions are approval-only / not executable")
 
-    decided_by = body.decided_by or "operator"
+    decided_by = operator_identity(request, body.decided_by)
     try:
         updated = rem.set_status(plan_id, "approved", decided_by=decided_by, expected=row)
     except StaleStateError as exc:
@@ -291,6 +293,7 @@ def approve(
 
 @router.post("/plans/{plan_id}/reject")
 def reject(
+    request: Request,
     plan_id: str,
     body: DecisionBody | None = None,
     rem: RemediationStore = Depends(get_rem_store),
@@ -301,7 +304,7 @@ def reject(
         raise api_error(404, "not_found", "Remediation plan not found")
     if row.get("status") not in REJECTABLE:
         raise api_error(409, "invalid_state", f"Cannot reject plan in status={row.get('status')}")
-    decided_by = body.decided_by or "operator"
+    decided_by = operator_identity(request, body.decided_by)
     try:
         updated = rem.set_status(plan_id, "rejected", decided_by=decided_by, expected=row)
     except StaleStateError as exc:
