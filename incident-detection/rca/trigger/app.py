@@ -154,10 +154,9 @@ def make_server(
 
 
 def main() -> None:
-    logging.basicConfig(
-        level=os.getenv("LOG_LEVEL", "INFO"),
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
+    from runtime.logsetup import configure_logging
+
+    configure_logging()
     port = int(os.getenv("TRIGGER_PORT", "8080"))
     logger.info("Causa Stage-2 RCA trigger listening on :%d", port)
     make_server(port).serve_forever()

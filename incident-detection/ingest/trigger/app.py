@@ -419,10 +419,9 @@ def make_server(
 
 
 def main() -> None:
-    logging.basicConfig(
-        level=os.getenv("LOG_LEVEL", "INFO"),
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
+    from runtime.logsetup import configure_logging
+
+    configure_logging()
     port = int(os.getenv("TRIGGER_PORT", "8080"))
     server = make_server(port)
     logger.info("Causa ingest trigger listening on :%d → forwarding to %s", port, _STAGE2_URL)
