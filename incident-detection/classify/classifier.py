@@ -13,13 +13,16 @@ from contracts import CLASSIFICATION_TARGETS, FaultClass, NodeKind, RootCauseCan
 
 
 _PATTERNS: list[tuple[FaultClass, re.Pattern[str]]] = [
-    (FaultClass.DEPENDENCY, re.compile(r"redis|kafka|timeout|connection refused|upstream|circuit|valkey|postgres|postgresql|dependency", re.I)),
-    (FaultClass.RESOURCE, re.compile(r"oom|maxmemory|cpu|memory|saturation|throttl|slo.?latency", re.I)),
-    (FaultClass.CONFIG, re.compile(r"flagd|feature.?flag|config|misconfig|env var|manifest", re.I)),
-    (FaultClass.INFRA, re.compile(r"node.?notready|cordon|kubelet|disk pressure|host|platform|ingestion|mimir|loki|tempo|minio", re.I)),
-    (FaultClass.DATA, re.compile(r"corrupt|schema|migration|constraint|null.?pointer.?data", re.I)),
-    (FaultClass.APP_LOGIC, re.compile(r"panic|exception|nil pointer|assertion|bug|stack trace|slo.?availability", re.I)),
+    (FaultClass.DEPENDENCY, re.compile(r"\b(?:redis|kafka|timeout|connection refused|upstream|circuit|valkey|postgres|postgresql|dependency)\b", re.I)),
+    (FaultClass.RESOURCE, re.compile(r"\b(?:oom|maxmemory|cpu|memory|saturation|throttl|slo.?latency)\b", re.I)),
+    (FaultClass.CONFIG, re.compile(r"\b(?:flagd|feature.?flag|config|misconfig|env var|manifest)\b", re.I)),
+    (FaultClass.INFRA, re.compile(r"\b(?:node.?notready|cordon|kubelet|disk pressure|host|platform|ingestion|mimir|loki|tempo|minio)\b", re.I)),
+    (FaultClass.DATA, re.compile(r"\b(?:corrupt|schema|migration|constraint|null.?pointer.?data)\b", re.I)),
+    (FaultClass.APP_LOGIC, re.compile(r"\b(?:panic|exception|nil pointer|assertion|bug|stack trace|slo.?availability)\b", re.I)),
 ]
+
+
+_LOG_POINTS_CAP = 5.0
 
 
 def _score_from_logs(messages: Sequence[str]) -> dict[FaultClass, float]:
@@ -27,7 +30,7 @@ def _score_from_logs(messages: Sequence[str]) -> dict[FaultClass, float]:
     for msg in messages:
         for fc, pat in _PATTERNS:
             if pat.search(msg):
-                scores[fc] += 1.0
+                scores[fc] = min(scores[fc] + 1.0, _LOG_POINTS_CAP)
     return scores
 
 
