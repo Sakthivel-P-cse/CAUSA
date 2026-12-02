@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from dashboard.backend.db import _libpq_kv, dsn_from_env, outputs_dir
+from dashboard.backend.notify import notify_plan_event
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +135,10 @@ class RemediationStore:
         self._file.write_text(json.dumps(rows, indent=2, default=str), encoding="utf-8")
 
     def add_event(self, plan_id: str, event_type: str, payload: dict[str, Any] | None = None) -> None:
+        self._write_event(plan_id, event_type, payload)
+        notify_plan_event(plan_id, event_type, payload)
+
+    def _write_event(self, plan_id: str, event_type: str, payload: dict[str, Any] | None = None) -> None:
         event = {
             "id": str(uuid.uuid4()),
             "plan_id": plan_id,
