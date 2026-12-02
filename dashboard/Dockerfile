@@ -12,8 +12,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
   && curl -fsSL -o /usr/local/bin/kubectl https://dl.k8s.io/release/v1.31.0/bin/linux/${TARGETARCH}/kubectl \
   && chmod +x /usr/local/bin/kubectl \
   && rm -rf /var/lib/apt/lists/*
-COPY dashboard/backend/requirements.txt /app/dashboard/backend/requirements.txt
-RUN pip install --no-cache-dir -r /app/dashboard/backend/requirements.txt
+COPY dashboard/backend/requirements.txt dashboard/backend/requirements.lock /app/dashboard/backend/
+RUN pip install --no-cache-dir -c /app/dashboard/backend/requirements.lock -r /app/dashboard/backend/requirements.txt
 COPY dashboard /app/dashboard
 COPY incident-detection /app/incident-detection
 COPY --from=frontend /app/dist /app/dashboard/frontend/dist

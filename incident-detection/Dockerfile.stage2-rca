@@ -16,7 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 
 # Copy the package inputs explicitly so deployment-only files and tests never
 # enter the runtime image. The trigger extra provides psycopg.
-COPY incident-detection/pyproject.toml ./
+COPY incident-detection/pyproject.toml incident-detection/requirements.lock ./
 COPY incident-detection/contracts/ ./contracts/
 COPY incident-detection/ingest/ ./ingest/
 COPY incident-detection/anomaly/ ./anomaly/
@@ -35,7 +35,7 @@ COPY incident-detection/testbed/ ./testbed/
 COPY dashboard/backend/ /app/dashboard/backend/
 COPY dashboard/__init__.py /app/dashboard/__init__.py
 
-RUN pip install --no-cache-dir ".[trigger]"
+RUN pip install --no-cache-dir -c requirements.lock ".[trigger]"
 
 RUN useradd --uid 10001 --create-home causa
 USER causa
