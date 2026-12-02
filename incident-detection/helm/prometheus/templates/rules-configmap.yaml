@@ -1001,3 +1001,40 @@ data:
                 max replicas for 15+ minutes.
               runbook_url: {{ $platRunbook | quote }}
 {{- end }}
+      - name: causa-pipeline
+        rules:
+          - alert: CausaIngestWebhookDeadLettered
+            expr: ingest_webhooks_dead > 0
+            for: 5m
+            labels:
+              severity: warning
+              layer: platform
+              route: ticket
+            annotations:
+              summary: "Alert webhooks were dead-lettered by causa-ingest"
+              description: >
+                At least one Alertmanager webhook failed TRIGGER_MAX_ATTEMPTS times and was moved
+                to trigger_webhooks_dead. Inspect the table and last_error before replaying.
+          - alert: CausaIngestOutboxAbandoned
+            expr: ingest_outbox_abandoned > 0
+            for: 10m
+            labels:
+              severity: warning
+              layer: platform
+              route: ticket
+            annotations:
+              summary: "Stage-2 forward outbox rows abandoned"
+              description: >
+                Outbox rows reached the attempt ceiling without delivery to stage-2.
+                These incidents were not analysed until the rows are replayed or closed.
+          - alert: CausaRCATriggerAbandoned
+            expr: increase(rca_trigger_abandoned_total[15m]) > 0
+            labels:
+              severity: warning
+              layer: platform
+              route: ticket
+            annotations:
+              summary: "RCA trigger abandoned after repeated failures"
+              description: >
+                Stage-2 gave up on an incident trigger after RCA_TRIGGER_MAX_ATTEMPTS.
+                The incident needs manual review.
