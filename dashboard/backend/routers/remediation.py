@@ -117,6 +117,36 @@ def get_plan(plan_id: str, rem: RemediationStore = Depends(get_rem_store)) -> di
     return row
 
 
+@router.get("/plans/{plan_id}/audit.json")
+def audit_export(plan_id: str, rem: RemediationStore = Depends(get_rem_store)) -> dict[str, Any]:
+    row = rem.get(plan_id)
+    if not row:
+        raise api_error(404, "not_found", "Remediation plan not found")
+    events = row.get("events") or []
+    return {
+        "plan_id": row.get("id"),
+        "incident_id": row.get("incident_id"),
+        "status": row.get("status"),
+        "action": row.get("action"),
+        "candidate_node": row.get("candidate_node"),
+        "plan_spec": row.get("plan_spec"),
+        "before_fingerprint": row.get("before_fingerprint"),
+        "created_at": row.get("created_at"),
+        "decided_at": row.get("decided_at"),
+        "decided_by": row.get("decided_by"),
+        "approvers": sorted(_approvers(row)),
+        "apply_result": row.get("apply_result"),
+        "events": [
+            {
+                "event_type": event.get("event_type"),
+                "created_at": event.get("created_at"),
+                "payload": event.get("payload") or {},
+            }
+            for event in events
+        ],
+    }
+
+
 @router.post("/ensure")
 def ensure_plan(
     body: ProposeBody,
