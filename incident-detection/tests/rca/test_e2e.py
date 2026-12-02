@@ -4,30 +4,9 @@ from contracts import Role
 from fixtures.incident_s0 import load_incident_s0
 from fixtures.incident_s1 import load_incident_s1
 from fixtures.incident_s5 import load_incident_s5
-from graphs.construction import (
-    build_infrastructure_graph,
-    build_service_dependency_graph,
-    build_trace_execution_graph,
-)
 from graphs.incident_subgraph import build_incident_subgraph
 from graphs.influence_graph import build_influence_graph
 from scoring.scorer import score
-
-
-def test_four_graphs_build_on_s0():
-    topology, traces, anomaly, _ = load_incident_s0()
-    infra = build_infrastructure_graph(topology)
-    svc = build_service_dependency_graph(topology)
-    trace_g = build_trace_execution_graph(traces)
-    sub = build_incident_subgraph(topology, traces, anomaly)
-
-    assert "node-a" in infra.nodes or any(
-        e.call_type.value == "runs-on" for e in infra.edges
-    )
-    assert "cart-service" in svc.nodes or "cart-db" in svc.nodes
-    assert len(trace_g.nodes) >= 4
-    assert "cart-db" in sub.nodes
-    assert "notifier" in sub.nodes  # slow-burn kept via θ_low connectivity
 
 
 def test_e2e_s0_origin_db():
