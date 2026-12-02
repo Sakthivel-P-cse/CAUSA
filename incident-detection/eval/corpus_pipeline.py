@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import math
 from collections import defaultdict
 from pathlib import Path
@@ -210,13 +211,21 @@ def build_release(
         len(calibrated_values) >= 2
         and max(calibrated_values) - min(calibrated_values) > 1e-6
     )
+    blockers: list[str] = []
+    if not calibration_usable:
+        blockers.append("calibration mapping is constant or has fewer than two support points")
+    if not calibration_cases:
+        blockers.append("no calibration cases")
+    holdout_top1 = float(ranking.to_dict().get("top1") or 0.0)
+    min_top1 = float(os.getenv("CAUSA_RELEASE_MIN_TOP1", "0"))
+    if holdout_top1 < min_top1:
+        blockers.append(f"holdout top1 {holdout_top1:.3f} is below CAUSA_RELEASE_MIN_TOP1={min_top1}")
+    max_ece = float(os.getenv("CAUSA_RELEASE_MAX_ECE", "1"))
+    if holdout_calibration.ece > max_ece:
+        blockers.append(f"holdout ECE {holdout_calibration.ece:.3f} exceeds CAUSA_RELEASE_MAX_ECE={max_ece}")
     return {
-        "release_ready": calibration_usable,
-        "release_blockers": (
-            []
-            if calibration_usable
-            else ["calibration mapping is constant or has fewer than two support points"]
-        ),
+        "release_ready": not blockers,
+        "release_blockers": blockers,
         "split_version": SPLIT_VERSION,
         "dataset_sha256": dataset_sha256(rows),
         "n": len(rows),
