@@ -220,7 +220,12 @@ def run_once(store=None, worker_id: str | None = None) -> dict[str, Any] | None:
     plan = store.claim_next(wid)
     if not plan:
         return None
-    logger.info("claimed plan %s action=%s", plan.get("id"), plan.get("action"))
+    logger.info(
+        "claimed plan %s action=%s",
+        plan.get("id"),
+        plan.get("action"),
+        extra={"plan_id": str(plan.get("id") or "") or None, "incident_id": plan.get("incident_id")},
+    )
     plan_id = str(plan.get("id") or "")
     with _lease_heartbeat(store, plan_id, wid):
         try:
@@ -274,7 +279,9 @@ def write_heartbeat(path: str | None = None) -> None:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    from runtime.logsetup import configure_logging
+
+    configure_logging()
     store = _store()
     wid = _worker_id()
     interval = float(os.getenv("REMEDIATION_WORKER_POLL_S", "5"))
