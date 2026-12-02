@@ -10,3 +10,6 @@ image:
 
 env:
   CAUSA_REMEDIATION_KILL_SWITCH: "1"
+
+networkPolicy:
+  enabled: true
