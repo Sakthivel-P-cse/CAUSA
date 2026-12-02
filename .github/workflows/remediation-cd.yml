@@ -103,8 +103,19 @@ jobs:
             echo "::error::No Dockerfile found for $SVC"
             exit 1
           fi
-          docker push "$IMAGE"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "IMAGE_REF=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Scan image for critical vulnerabilities
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.IMAGE_REF }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Push image
+        run: docker push "${{ env.IMAGE_REF }}"
 
   promote-rollout:
     needs: [detect, build-push]

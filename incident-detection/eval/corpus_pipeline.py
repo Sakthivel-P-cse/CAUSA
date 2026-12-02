@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import math
 from collections import defaultdict
 from pathlib import Path
@@ -32,6 +33,17 @@ def _canonical(rows: Sequence[dict[str, Any]]) -> bytes:
 
 def dataset_sha256(rows: Sequence[dict[str, Any]]) -> str:
     return hashlib.sha256(_canonical(rows)).hexdigest()
+
+
+def _run_key(row: dict[str, Any]) -> str:
+    if row.get("run_id"):
+        return str(row["run_id"])
+    if row.get("inject_start") and row.get("inject_end"):
+        return "|".join(
+            str(row.get(field) or "")
+            for field in ("scenario", "topology_id", "inject_start", "inject_end")
+        )
+    return str(row["incident_id"])
 
 
 def _stratum(row: dict[str, Any]) -> str:
@@ -83,18 +95,27 @@ def split_rows(
         grouped[_stratum(row)].append(row)
     result = {"train": [], "calibration": [], "holdout": []}
     for key, group in sorted(grouped.items()):
-        ranked = sorted(
-            group,
-            key=lambda row: hashlib.sha256(
-                f"{seed}:{key}:{row['incident_id']}".encode()
-            ).hexdigest(),
+        runs: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for row in group:
+            runs[_run_key(row)].append(row)
+        ordered_runs = sorted(
+            runs.items(),
+            key=lambda item: hashlib.sha256(f"{seed}:{key}:{item[0]}".encode()).hexdigest(),
         )
-        n = len(ranked)
+        n = len(group)
         n_train = math.floor(n * train_ratio)
         n_cal = math.floor(n * calibration_ratio)
-        result["train"].extend(ranked[:n_train])
-        result["calibration"].extend(ranked[n_train : n_train + n_cal])
-        result["holdout"].extend(ranked[n_train + n_cal :])
+        offset = 0
+        for _, members in ordered_runs:
+            midpoint = offset + len(members) / 2
+            offset += len(members)
+            if midpoint < n_train:
+                bucket = "train"
+            elif midpoint < n_train + n_cal:
+                bucket = "calibration"
+            else:
+                bucket = "holdout"
+            result[bucket].extend(sorted(members, key=lambda row: str(row["incident_id"])))
     return result
 
 
@@ -210,13 +231,21 @@ def build_release(
         len(calibrated_values) >= 2
         and max(calibrated_values) - min(calibrated_values) > 1e-6
     )
+    blockers: list[str] = []
+    if not calibration_usable:
+        blockers.append("calibration mapping is constant or has fewer than two support points")
+    if not calibration_cases:
+        blockers.append("no calibration cases")
+    holdout_top1 = float(ranking.to_dict().get("top1") or 0.0)
+    min_top1 = float(os.getenv("CAUSA_RELEASE_MIN_TOP1", "0"))
+    if holdout_top1 < min_top1:
+        blockers.append(f"holdout top1 {holdout_top1:.3f} is below CAUSA_RELEASE_MIN_TOP1={min_top1}")
+    max_ece = float(os.getenv("CAUSA_RELEASE_MAX_ECE", "1"))
+    if holdout_calibration.ece > max_ece:
+        blockers.append(f"holdout ECE {holdout_calibration.ece:.3f} exceeds CAUSA_RELEASE_MAX_ECE={max_ece}")
     return {
-        "release_ready": calibration_usable,
-        "release_blockers": (
-            []
-            if calibration_usable
-            else ["calibration mapping is constant or has fewer than two support points"]
-        ),
+        "release_ready": not blockers,
+        "release_blockers": blockers,
         "split_version": SPLIT_VERSION,
         "dataset_sha256": dataset_sha256(rows),
         "n": len(rows),

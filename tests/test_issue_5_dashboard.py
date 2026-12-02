@@ -20,7 +20,7 @@ def test_naive_bounds_are_rejected(monkeypatch):
 def test_snooze_invalid_duration_is_rejected():
     store = SimpleNamespace(get_report=lambda _: {'id': 'one'})
     with pytest.raises(HTTPException) as exc:
-        incidents.post_snooze('one', {'minutes': 'later'}, store)
+        incidents.post_snooze(SimpleNamespace(headers={}), 'one', {'minutes': 'later'}, store)
     assert exc.value.status_code == 422
 
 

@@ -165,7 +165,13 @@ class IncidentStore:
                     snapshot_status,
                 ),
             )
-        logger.info("Opened incident %s (%s / %s)", incident_id, alert_name, alerted_service)
+        logger.info(
+            "Opened incident %s (%s / %s)",
+            incident_id,
+            alert_name,
+            alerted_service,
+            extra={"incident_id": incident_id},
+        )
 
     def resolve_incident(
         self, incident_id: str, resolved_at: datetime, *,

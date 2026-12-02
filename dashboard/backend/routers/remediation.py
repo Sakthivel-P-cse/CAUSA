@@ -5,12 +5,14 @@ import sys
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from dashboard.backend.dependencies import get_store
 from dashboard.backend.db import DashboardStore
 from dashboard.backend.errors import api_error
+from dashboard.backend.identity import operator_identity
 from dashboard.backend.remediation_store import (
     APPROVABLE,
     REJECTABLE,
@@ -113,6 +115,36 @@ def get_plan(plan_id: str, rem: RemediationStore = Depends(get_rem_store)) -> di
     if not row:
         raise api_error(404, "not_found", "Remediation plan not found")
     return row
+
+
+@router.get("/plans/{plan_id}/audit.json")
+def audit_export(plan_id: str, rem: RemediationStore = Depends(get_rem_store)) -> dict[str, Any]:
+    row = rem.get(plan_id)
+    if not row:
+        raise api_error(404, "not_found", "Remediation plan not found")
+    events = row.get("events") or []
+    return {
+        "plan_id": row.get("id"),
+        "incident_id": row.get("incident_id"),
+        "status": row.get("status"),
+        "action": row.get("action"),
+        "candidate_node": row.get("candidate_node"),
+        "plan_spec": row.get("plan_spec"),
+        "before_fingerprint": row.get("before_fingerprint"),
+        "created_at": row.get("created_at"),
+        "decided_at": row.get("decided_at"),
+        "decided_by": row.get("decided_by"),
+        "approvers": sorted(_approvers(row)),
+        "apply_result": row.get("apply_result"),
+        "events": [
+            {
+                "event_type": event.get("event_type"),
+                "created_at": event.get("created_at"),
+                "payload": event.get("payload") or {},
+            }
+            for event in events
+        ],
+    }
 
 
 @router.post("/ensure")
@@ -234,6 +266,7 @@ def regenerate(
 
 @router.post("/plans/{plan_id}/approve")
 def approve(
+    request: Request,
     plan_id: str,
     body: DecisionBody | None = None,
     rem: RemediationStore = Depends(get_rem_store),
@@ -277,7 +310,28 @@ def approve(
         ):
             raise api_error(403, "infra_blocked", "infra actions are approval-only / not executable")
 
-    decided_by = body.decided_by or "operator"
+    decided_by = operator_identity(request, body.decided_by)
+    allowed = {name.strip() for name in os.getenv("CAUSA_APPROVERS", "").split(",") if name.strip()}
+    if allowed and decided_by not in allowed:
+        raise api_error(403, "not_an_approver", f"{decided_by} is not in CAUSA_APPROVERS")
+    required = _required_approvals(row)
+    if required > 1:
+        voters = _approvers(row)
+        if decided_by in voters:
+            raise api_error(409, "already_voted", f"{decided_by} has already approved this plan")
+        rem.add_event(plan_id, "approval_vote", {"decided_by": decided_by})
+        count = len(voters | {decided_by})
+        if count < required:
+            return JSONResponse(
+                status_code=202,
+                content={
+                    "plan": row,
+                    "status": "pending_approvals",
+                    "approvals": count,
+                    "required": required,
+                    "message": f"Approval recorded; {required - count} more approval(s) needed",
+                },
+            )
     try:
         updated = rem.set_status(plan_id, "approved", decided_by=decided_by, expected=row)
     except StaleStateError as exc:
@@ -289,8 +343,24 @@ def approve(
     }
 
 
+def _required_approvals(row: dict[str, Any]) -> int:
+    raw = row.get("plan_spec") or (row.get("details") or {}).get("plan_spec") or {}
+    spec_value = int(raw.get("required_approvals") or 1) if isinstance(raw, dict) else 1
+    floor = int(os.getenv("CAUSA_MIN_APPROVALS", "1") or 1)
+    return max(1, spec_value, floor)
+
+
+def _approvers(row: dict[str, Any]) -> set[str]:
+    return {
+        str((event.get("payload") or {}).get("decided_by"))
+        for event in row.get("events") or []
+        if event.get("event_type") == "approval_vote"
+    }
+
+
 @router.post("/plans/{plan_id}/reject")
 def reject(
+    request: Request,
     plan_id: str,
     body: DecisionBody | None = None,
     rem: RemediationStore = Depends(get_rem_store),
@@ -301,7 +371,7 @@ def reject(
         raise api_error(404, "not_found", "Remediation plan not found")
     if row.get("status") not in REJECTABLE:
         raise api_error(409, "invalid_state", f"Cannot reject plan in status={row.get('status')}")
-    decided_by = body.decided_by or "operator"
+    decided_by = operator_identity(request, body.decided_by)
     try:
         updated = rem.set_status(plan_id, "rejected", decided_by=decided_by, expected=row)
     except StaleStateError as exc:

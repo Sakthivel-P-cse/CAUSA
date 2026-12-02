@@ -208,7 +208,7 @@ function RemediationLiveTab({ report }) {
             </Link>
           )}
         </div>
-        {msg && <p className="muted">{msg}</p>}
+        {msg && <p className="muted" role="status">{msg}</p>}
         <ul className="evidence-list">
           {items.map(plan => {
             const sol = plan.details?.solution || plan.solution || {}

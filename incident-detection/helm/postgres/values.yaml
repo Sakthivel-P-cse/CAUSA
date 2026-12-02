@@ -47,3 +47,11 @@ probes:
   periodSeconds: 10
   timeoutSeconds: 5
   failureThreshold: 6
+
+networkPolicy:
+  enabled: false
+  allowedClientNamespaces:
+    - causa-ingest
+    - stage2-rca
+    - causa-dashboard
+    - causa-remediation-worker
