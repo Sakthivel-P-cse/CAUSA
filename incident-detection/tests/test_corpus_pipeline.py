@@ -67,3 +67,10 @@ def test_release_uses_disjoint_calibration_and_holdout():
     }
     assert release["calibration"]["n"] == 30
     assert 0.0 < release["holdout"]["ranking"]["top1"] < 1.0
+
+
+def test_release_is_blocked_when_holdout_top1_is_below_the_minimum(monkeypatch):
+    monkeypatch.setenv("CAUSA_RELEASE_MIN_TOP1", "1.01")
+    release = build_release([_row(index) for index in range(150)])
+    assert release["release_ready"] is False
+    assert any("CAUSA_RELEASE_MIN_TOP1" in blocker for blocker in release["release_blockers"])
