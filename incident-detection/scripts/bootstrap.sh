@@ -58,12 +58,12 @@ else
 fi
 
 if [[ "${WITH_DASHBOARD}" -eq 1 ]]; then
-  echo "[2b] Deploying causa-dashboard"
-  helm upgrade --install causa-dashboard "${ROOT_DIR}/helm/causa-dashboard" \
+  echo "[2b] Deploying causa-product-dashboard"
+  helm upgrade --install causa-product-dashboard "${ROOT_DIR}/../dashboard/helm/causa-product-dashboard" \
     --kube-context "${CONTEXT}" \
     --namespace causa-dashboard \
     --create-namespace \
-    -f "${ROOT_DIR}/helm/causa-dashboard/values.yaml" \
+    -f "${ROOT_DIR}/../dashboard/helm/causa-product-dashboard/values.yaml" \
     --wait --timeout 3m || true
 fi
 

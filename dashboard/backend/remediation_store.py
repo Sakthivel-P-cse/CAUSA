@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from dashboard.backend.db import _libpq_kv, dsn_from_env, outputs_dir
+from dashboard.backend.notify import notify_plan_event
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +135,10 @@ class RemediationStore:
         self._file.write_text(json.dumps(rows, indent=2, default=str), encoding="utf-8")
 
     def add_event(self, plan_id: str, event_type: str, payload: dict[str, Any] | None = None) -> None:
+        self._write_event(plan_id, event_type, payload)
+        notify_plan_event(plan_id, event_type, payload)
+
+    def _write_event(self, plan_id: str, event_type: str, payload: dict[str, Any] | None = None) -> None:
         event = {
             "id": str(uuid.uuid4()),
             "plan_id": plan_id,
@@ -731,16 +736,40 @@ class RemediationStore:
         return updated
 
     def stats(self) -> dict[str, Any]:
-        rows = self.list_plans(limit=500)
-        by_status: dict[str, int] = {}
-        by_class: dict[str, int] = {}
-        for row in rows:
-            by_status[row.get("status") or "unknown"] = by_status.get(row.get("status") or "unknown", 0) + 1
-            by_class[row.get("fault_class") or "unknown"] = by_class.get(row.get("fault_class") or "unknown", 0) + 1
+        by_status, by_class = self._counts()
+        total = sum(by_status.values())
         return {
-            "total": len(rows),
+            "total": total,
             "awaiting_review": by_status.get("proposed", 0),
             "approved_pending": by_status.get("approved", 0),
             "by_status": by_status,
             "by_fault_class": by_class,
         }
+
+    def _counts(self) -> tuple[dict[str, int], dict[str, int]]:
+        if self._dsn:
+            try:
+                with self._connect() as conn:
+                    status_rows = conn.execute(
+                        "SELECT COALESCE(status, 'unknown'), count(*) FROM remediation_plans GROUP BY 1"
+                    ).fetchall()
+                    class_rows = conn.execute(
+                        "SELECT COALESCE(fault_class, 'unknown'), count(*) FROM remediation_plans GROUP BY 1"
+                    ).fetchall()
+                return (
+                    {str(k): int(v) for k, v in status_rows},
+                    {str(k): int(v) for k, v in class_rows},
+                )
+            except Exception as exc:
+                logger.warning("pg stats failed: %s", exc)
+                if not self._allow_file:
+                    raise RuntimeError("remediation plan stats failed") from exc
+                self._dsn = None
+        by_status: dict[str, int] = {}
+        by_class: dict[str, int] = {}
+        for row in self._load_file():
+            status = row.get("status") or "unknown"
+            fault_class = row.get("fault_class") or "unknown"
+            by_status[status] = by_status.get(status, 0) + 1
+            by_class[fault_class] = by_class.get(fault_class, 0) + 1
+        return by_status, by_class

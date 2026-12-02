@@ -43,9 +43,7 @@ jobs:
           version: v3.14.4
       - name: Install package + deps
         run: |
-          pip install -e ".[dev,trigger]"
-          pip install -r requirements-devc.txt
-          pip install -r ../dashboard/backend/requirements.txt
+          pip install -c requirements.lock -c ../dashboard/backend/requirements.lock -e ".[dev,trigger]" -r requirements-devc.txt -r ../dashboard/backend/requirements.txt
           pip install pip-audit ruff
       - name: Load Causa schema into CI Postgres
         working-directory: ${{ github.workspace }}

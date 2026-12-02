@@ -30,3 +30,9 @@ ground_truth/
 # Fixture-smoke artifacts (regenerated in CI)
 incident-detection/artifacts/
 incident-detection/eval/artifacts/
+
+# Build output and tool state
+dashboard/frontend/dist/
+*.egg-info/
+.serena/
+__pycache__/

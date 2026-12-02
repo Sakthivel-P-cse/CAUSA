@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import contextmanager
+from contextvars import ContextVar
 import logging
 import math
 import os
 import re
+import time
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -267,6 +270,19 @@ def build_ops_guidance_prompt(
     ]
 
 
+_PROPOSAL_DEADLINE: ContextVar[float | None] = ContextVar("nim_proposal_deadline", default=None)
+
+
+@contextmanager
+def proposal_budget(seconds: float | None = None):
+    budget = seconds if seconds is not None else float(os.getenv("CAUSA_NIM_PROPOSAL_BUDGET_S", "60"))
+    token = _PROPOSAL_DEADLINE.set(time.monotonic() + budget)
+    try:
+        yield
+    finally:
+        _PROPOSAL_DEADLINE.reset(token)
+
+
 def chat_completions(
     messages: list[dict[str, str]],
     *,
@@ -278,7 +294,13 @@ def chat_completions(
         return None, "NVIDIA_API_KEY missing", cfg["model"]
     timeout = timeout_s
     if timeout is None:
-        timeout = float(os.getenv("CAUSA_NIM_TIMEOUT_S", "180"))
+        timeout = float(os.getenv("CAUSA_NIM_TIMEOUT_S", "30"))
+    deadline = _PROPOSAL_DEADLINE.get()
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None, "NIM proposal budget exhausted", cfg["model"]
+        timeout = min(timeout, remaining)
     url = f"{cfg['base_url']}/chat/completions"
     body = json.dumps(
         {

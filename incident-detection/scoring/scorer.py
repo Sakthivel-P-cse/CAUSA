@@ -1,6 +1,6 @@
 """C4 Scorer interface — pure scoring for ablation / weight sweeps.
 
-See also ``docs/scorer_c4.md`` for Dev C harness integration notes.
+See also ``incident-detection/docs/scorer_c4.md`` for Dev C harness integration notes.
 
 Call::
 

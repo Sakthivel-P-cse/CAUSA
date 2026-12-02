@@ -212,7 +212,7 @@ export default function IncidentInbox() {
       </form>
 
       {selected.size > 0 && (
-        <div className="bulk-bar">
+        <div className="bulk-bar" role="toolbar" aria-label="Bulk actions">
           <span>{selected.size} selected</span>
           <Button disabled={busy} onClick={() => bulk('ack')}>Acknowledge</Button>
           <Button disabled={busy} onClick={() => bulk('snooze')}>Snooze 1h</Button>

@@ -15,6 +15,7 @@ from contracts import (
     SignalScores,
 )
 from remediation.nim_client import (
+    proposal_budget,
     classify_with_nim,
     merge_fault_class,
     nim_health,
@@ -140,7 +141,7 @@ def build_nim_context(report: dict[str, Any], ranked: RankedResult) -> dict[str,
     }
 
 
-def propose_for_report(
+def _propose_for_report(
     report: dict[str, Any],
     *,
     manual_prompt: str | None = None,
@@ -330,3 +331,8 @@ def apply_plan_v1(plan_row: dict[str, Any], *, breach: bool = False) -> dict[str
         "error": "apply_plan_v1 disabled; approve plans and let the remediation worker execute",
         "breach_ignored": breach,
     }
+
+
+def propose_for_report(report: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    with proposal_budget():
+        return _propose_for_report(report, **kwargs)

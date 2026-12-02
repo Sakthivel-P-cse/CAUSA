@@ -20,6 +20,7 @@ from dashboard.backend.app_scope import is_app_scope_incident
 from dashboard.backend.dependencies import get_store
 from dashboard.backend.db import DashboardStore
 from dashboard.backend.errors import api_error, check_time_range, raise_database_error
+from dashboard.backend.identity import operator_identity
 
 router = APIRouter()
 
@@ -311,6 +312,7 @@ def get_incident(
 
 @router.post("/{report_id}/ack")
 def post_ack(
+    request: Request,
     report_id: str,
     body: dict[str, Any] | None = None,
     store: DashboardStore = Depends(get_store),
@@ -319,7 +321,7 @@ def post_ack(
     if not item:
         raise api_error(404, "not_found", "Report not found")
     key = str(item.get("incident_id") or item.get("id") or report_id)
-    by = str((body or {}).get("acked_by") or "operator")[:200]
+    by = operator_identity(request, (body or {}).get("acked_by"))
     try:
         row = ack_incident(key, by=by)
     except Exception as exc:
@@ -329,6 +331,7 @@ def post_ack(
 
 @router.post("/{report_id}/snooze")
 def post_snooze(
+    request: Request,
     report_id: str,
     body: dict[str, Any] | None = None,
     store: DashboardStore = Depends(get_store),
@@ -345,7 +348,7 @@ def post_snooze(
         raise api_error(
             422, "invalid_duration", f"Minutes must be between 1 and {_MAX_SNOOZE_MINUTES}"
         )
-    by = str((body or {}).get("acked_by") or "operator")[:200]
+    by = operator_identity(request, (body or {}).get("acked_by"))
     try:
         row = snooze_incident(key, minutes=minutes, by=by)
     except Exception as exc:

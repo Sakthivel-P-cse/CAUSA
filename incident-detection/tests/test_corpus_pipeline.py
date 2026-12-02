@@ -67,3 +67,27 @@ def test_release_uses_disjoint_calibration_and_holdout():
     }
     assert release["calibration"]["n"] == 30
     assert 0.0 < release["holdout"]["ranking"]["top1"] < 1.0
+
+
+def test_release_is_blocked_when_holdout_top1_is_below_the_minimum(monkeypatch):
+    monkeypatch.setenv("CAUSA_RELEASE_MIN_TOP1", "1.01")
+    release = build_release([_row(index) for index in range(150)])
+    assert release["release_ready"] is False
+    assert any("CAUSA_RELEASE_MIN_TOP1" in blocker for blocker in release["release_blockers"])
+
+
+def test_incidents_from_one_chaos_run_stay_in_one_split():
+    rows = []
+    for index in range(150):
+        row = _row(index)
+        row["run_id"] = f"run-{index // 5}"
+        rows.append(row)
+
+    splits = split_rows(rows)
+
+    placement = {}
+    for name, values in splits.items():
+        for row in values:
+            placement.setdefault(row["run_id"], set()).add(name)
+    assert all(len(names) == 1 for names in placement.values())
+    assert sum(len(values) for values in splits.values()) == 150
