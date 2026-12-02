@@ -123,10 +123,13 @@ class DashboardStore:
         items.sort(key=lambda x: x.get("triggered_at") or "", reverse=True)
         return items
 
-    def _pg_list_joined(self) -> list[dict[str, Any]]:
+    def _pg_list_joined(self, key: str | None = None) -> list[dict[str, Any]]:
+        report_filter = "WHERE r.id::text = %(key)s OR r.incident_id = %(key)s" if key else ""
+        orphan_filter = "AND i.incident_id = %(key)s" if key else ""
+        params = {"key": key}
         with self._connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT
                   r.id, r.triggered_at, r.alert_name, r.alerted_service,
                   r.root_cause_service, r.failure_type, r.routing, r.incident_id,
@@ -140,8 +143,10 @@ class DashboardStore:
                   i.telemetry_refs, i.namespace, i.node
                 FROM rca_reports r
                 LEFT JOIN incidents i ON i.incident_id = r.incident_id
+                {report_filter}
                 ORDER BY r.triggered_at DESC
-                """
+                """,
+                params,
             ).fetchall()
             cols = [
                 "id", "triggered_at", "alert_name", "alerted_service",
@@ -157,7 +162,7 @@ class DashboardStore:
             ]
             reports = [dict(zip(cols, row)) for row in rows]
             orphan = conn.execute(
-                """
+                f"""
                 SELECT incident_id, alert_name, alerted_service, namespace, node,
                        severity, window_start, window_end, trace_id, telemetry_refs,
                        status, triggered_at, resolved_at
@@ -165,8 +170,10 @@ class DashboardStore:
                 WHERE NOT EXISTS (
                   SELECT 1 FROM rca_reports r WHERE r.incident_id = i.incident_id
                 )
+                {orphan_filter}
                 ORDER BY triggered_at DESC
-                """
+                """,
+                params,
             ).fetchall()
             ocols = [
                 "incident_id", "alert_name", "alerted_service", "namespace", "node",
@@ -179,14 +186,19 @@ class DashboardStore:
         items.sort(key=lambda x: x.get("triggered_at") or "", reverse=True)
         return items
 
+    def _candidates(self, key: str) -> list[dict[str, Any]]:
+        if self._use_pg:
+            return self._pg_list_joined(key)
+        return self.list_incidents_joined()
+
     def get_report(self, report_id: str) -> dict[str, Any] | None:
-        for item in self.list_incidents_joined():
+        for item in self._candidates(str(report_id)):
             if str(item.get("id")) == str(report_id) or str(item.get("incident_id")) == str(report_id):
                 return item
         return None
 
     def get_history_item(self, incident_id: str) -> dict[str, Any] | None:
-        for item in self.list_incidents_joined():
+        for item in self._candidates(str(incident_id)):
             if str(item.get("incident_id")) == str(incident_id):
                 return item
         return None
