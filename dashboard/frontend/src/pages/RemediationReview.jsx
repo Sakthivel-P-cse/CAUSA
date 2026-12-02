@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useFetch } from '../hooks/useFetch.js'
+import { safeHttpUrl } from '../api/incidents.js'
 import { apiFetch } from '../api/client.js'
 import { Spinner, ErrorMsg } from '../components/Common.jsx'
 import { Button, Dialog, Input } from '../components/ui/index.js'
@@ -65,6 +66,12 @@ export default function RemediationReview() {
     parentId ? `/api/remediation/plans/${encodeURIComponent(parentId)}` : null,
     [parentId],
   )
+  const incidentKey = plan?.report_id || plan?.incident_id || null
+  const { data: incident } = useFetch(
+    incidentKey ? `/api/incidents/${encodeURIComponent(incidentKey)}` : null,
+    [incidentKey],
+  )
+  const runbookUrl = safeHttpUrl(incident?.runbook_url || incident?.telemetry_refs?.runbook_url)
   const [decideBusy, setDecideBusy] = useState(false)
   const [regenBusy, setRegenBusy] = useState(false)
   const [actionError, setActionError] = useState(null)
@@ -257,6 +264,9 @@ export default function RemediationReview() {
               <Link to={`/incidents/${encodeURIComponent(plan.report_id || plan.incident_id)}`}>{plan.incident_id}</Link>
             ) : '—'}
           </dd></div>
+          {runbookUrl && (
+            <div><dt>Runbook</dt><dd><a href={runbookUrl} target="_blank" rel="noreferrer">Open runbook</a></dd></div>
+          )}
         </dl>
         {details.operator_prompt && (
           <>
