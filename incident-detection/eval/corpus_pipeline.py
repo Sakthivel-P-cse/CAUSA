@@ -35,6 +35,17 @@ def dataset_sha256(rows: Sequence[dict[str, Any]]) -> str:
     return hashlib.sha256(_canonical(rows)).hexdigest()
 
 
+def _run_key(row: dict[str, Any]) -> str:
+    if row.get("run_id"):
+        return str(row["run_id"])
+    if row.get("inject_start") and row.get("inject_end"):
+        return "|".join(
+            str(row.get(field) or "")
+            for field in ("scenario", "topology_id", "inject_start", "inject_end")
+        )
+    return str(row["incident_id"])
+
+
 def _stratum(row: dict[str, Any]) -> str:
     fields = (
         row.get("fault_class") or "unknown-fault",
@@ -84,18 +95,27 @@ def split_rows(
         grouped[_stratum(row)].append(row)
     result = {"train": [], "calibration": [], "holdout": []}
     for key, group in sorted(grouped.items()):
-        ranked = sorted(
-            group,
-            key=lambda row: hashlib.sha256(
-                f"{seed}:{key}:{row['incident_id']}".encode()
-            ).hexdigest(),
+        runs: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for row in group:
+            runs[_run_key(row)].append(row)
+        ordered_runs = sorted(
+            runs.items(),
+            key=lambda item: hashlib.sha256(f"{seed}:{key}:{item[0]}".encode()).hexdigest(),
         )
-        n = len(ranked)
+        n = len(group)
         n_train = math.floor(n * train_ratio)
         n_cal = math.floor(n * calibration_ratio)
-        result["train"].extend(ranked[:n_train])
-        result["calibration"].extend(ranked[n_train : n_train + n_cal])
-        result["holdout"].extend(ranked[n_train + n_cal :])
+        offset = 0
+        for _, members in ordered_runs:
+            midpoint = offset + len(members) / 2
+            offset += len(members)
+            if midpoint < n_train:
+                bucket = "train"
+            elif midpoint < n_train + n_cal:
+                bucket = "calibration"
+            else:
+                bucket = "holdout"
+            result[bucket].extend(sorted(members, key=lambda row: str(row["incident_id"])))
     return result
 
 
