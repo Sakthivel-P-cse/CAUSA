@@ -11,8 +11,9 @@ fixes it, how to verify it, and its size (S ≤ half a day, M ≤ 2 days, L > 2 
 Items are ordered by priority. Work top to bottom; do not start a P2 item while a
 P0 item in the same area is open.
 
-**Status markers.** An item heading ends with `[IN PROGRESS]` while someone is
-implementing it and `[DONE]` once it is merged with its test; headings without a
+**Status markers.** An item heading ends with `[DONE]` once it is implemented with
+its test, `[PARTIAL]` when part of it is done (a **Remaining** line says what is
+left) or `[CLOSED: no change needed]` after verification; headings without a
 marker are `TODO`. Move finished items' one-line summary into the "Already fixed"
 paragraph of section 0 and delete their body, so this file only lists open work.
 
@@ -59,7 +60,7 @@ trace-id validation, FastAPI `Query(enum=)` incompatibility, chaos harness
 These close gaps where the system can mutate a cluster in a way an operator did
 not intend. Do all of them before any shared or production deployment.
 
-### P0-1 Re-approval can re-run a mutation that already happened (S) [IN PROGRESS]
+### P0-1 Re-approval can re-run a mutation that already happened (S) [DONE]
 
 - **Evidence:** `APPROVABLE = {"proposed", "failed", "rolled_back"}` in
   `dashboard/backend/remediation_store.py`. A `failed` plan whose `apply_result.attempted`
@@ -75,7 +76,7 @@ not intend. Do all of them before any shared or production deployment.
 - **Verify:** test that approving a failed row with `attempted: True` and with
   `attempted: None` returns 409; `attempted: False` succeeds.
 
-### P0-2 `required_approvals` is never enforced (M)
+### P0-2 `required_approvals` is never enforced (M) [DONE]
 
 - **Evidence:** every branch sets `required_approvals` on the `TypedPlanSpec`, and
   `risk_tier_for` returns it, but no code reads it. One click approves any plan,
@@ -121,7 +122,7 @@ not intend. Do all of them before any shared or production deployment.
   between votes resets the count and the stale vote → 409 `stale_plan`; auto path
   with quorum 2 does not approve; file store with quorum 2 → 409.
 
-### P0-3 Expired plans stay `proposed` forever (S) [IN PROGRESS]
+### P0-3 Expired plans stay `proposed` forever (S) [DONE]
 
 - **Evidence:** expiry is only checked at execution (`policy.check_plan_executable`
   then `worker.execute_plan` sets `expired`). The queue and the approve route keep
@@ -133,7 +134,9 @@ not intend. Do all of them before any shared or production deployment.
 - **Verify:** a plan with `expires_at` in the past cannot be approved and shows as
   `expired` in the list after one worker poll.
 
-### P0-4 Operator identity is self-declared (M)
+### P0-4 Operator identity is self-declared (M) [PARTIAL]
+
+**Remaining:** the proxy identity header, `/api/whoami` and unauthenticated marking are done; the `feedback_by` column and the Helm check against header spoofing are still open.
 
 - **Evidence:** `DecisionBody.decided_by` and `acked_by` come from the request body;
   the dashboard has no authentication (by design, see `SECURITY.md`). The audit
@@ -171,7 +174,7 @@ not intend. Do all of them before any shared or production deployment.
   `unauthenticated:<body value>`; `/api/whoami` reflects both modes;
   `helm template` with production + header + no NetworkPolicy fails.
 
-### P0-5 Cross-site request forgery on mutating routes (S) [IN PROGRESS]
+### P0-5 Cross-site request forgery on mutating routes (S) [DONE]
 
 - **Evidence:** routes such as `/api/incidents/{id}/ack` accept a body-less POST.
   A page on another origin can submit a plain HTML form to them from an
@@ -184,7 +187,7 @@ not intend. Do all of them before any shared or production deployment.
 - **Verify:** a `text/plain` POST without the header returns 403; the frontend
   still works.
 
-### P0-6 Concurrent `/ensure` creates duplicate proposals (S) [IN PROGRESS]
+### P0-6 Concurrent `/ensure` creates duplicate proposals (S) [DONE]
 
 - **Evidence:** opening an incident in two tabs runs `auto_remediate_from_report`
   twice; both see no `proposed` plan and both insert.
@@ -207,7 +210,7 @@ not intend. Do all of them before any shared or production deployment.
   re-created to allow `superseded`. A violation of the narrowed index means "an
   identical plan is already in flight" and maps to 409, not 500.
 
-### P0-7 Worker outcome on kubectl timeout is reported as plain failure (S) [IN PROGRESS]
+### P0-7 Worker outcome on kubectl timeout is reported as plain failure (S) [DONE]
 
 - **Evidence:** `_kubectl` turns a timeout into `(1, "", str(exc))`; adapters then
   report `status: failed` with `attempted: True`. A timed-out `kubectl patch`
@@ -218,7 +221,7 @@ not intend. Do all of them before any shared or production deployment.
   unknown, operator review required".
 - **Verify:** a mocked `TimeoutExpired` produces `attempted: None`.
 
-### P0-8 Config branch proposes disabling an unrelated feature flag (S)
+### P0-8 Config branch proposes disabling an unrelated feature flag (S) [DONE]
 
 - **Evidence:** `remediation/branches/config.py:42-49` — when no flag key can be
   inferred from the candidate's flags, dev vector or explanation, it walks the
@@ -238,7 +241,7 @@ not intend. Do all of them before any shared or production deployment.
 
 ## 3. P1 — Reliability and operability
 
-### P1-1 Poison webhooks block the ingest queue (M)
+### P1-1 Poison webhooks block the ingest queue (M) [DONE]
 
 - **Evidence:** `IncidentStore.claim_webhook` holds a global advisory lock and
   retries the oldest row forever when `_process` raises. One permanently failing
@@ -251,14 +254,14 @@ not intend. Do all of them before any shared or production deployment.
 - **Verify:** a payload that always raises is dead-lettered after N attempts and the
   next webhook is processed.
 
-### P1-2 Abandoned outbox rows are invisible (S)
+### P1-2 Abandoned outbox rows are invisible (S) [DONE]
 
 - **Evidence:** `pending_outbox` silently ignores rows with `attempts >= 20`.
 - **Change:** count them in `/metrics` (`ingest_outbox_abandoned`) with one
   `SELECT count(*)`; add a Prometheus alert rule in the existing rule pack.
 - **Verify:** rule pack passes `scripts/check-prom-rules.sh`.
 
-### P1-3 RCA trigger retries forever (S)
+### P1-3 RCA trigger retries forever (S) [DONE]
 
 - **Evidence:** `RCAStore.process_trigger` now backs off 30 s on failure but never
   gives up, so a permanently missing incident (`LookupError`) is retried
@@ -268,7 +271,7 @@ not intend. Do all of them before any shared or production deployment.
   the dashboard instead of silently pending.
 - **Verify:** a trigger for a non-existent incident becomes an abstained report.
 
-### P1-4 Process-global counters are not thread-safe (S)
+### P1-4 Process-global counters are not thread-safe (S) [DONE]
 
 - **Evidence:** `ingest/trigger/app.py` and `rca/trigger/app.py` mutate module
   globals with `+=` from several worker threads.
@@ -287,7 +290,9 @@ not intend. Do all of them before any shared or production deployment.
 - **Verify:** load test of `/api/incidents` shows a stable number of server
   connections (`pg_stat_activity`).
 
-### P1-6 Dashboard loads every incident on every request (M)
+### P1-6 Dashboard loads every incident on every request (M) [PARTIAL]
+
+**Remaining:** single-incident lookups are filtered in SQL; list pagination and the shared SSE snapshot are still open.
 
 - **Evidence:** `DashboardStore.list_incidents_joined` selects all reports and all
   orphan incidents, then filters and paginates in Python. `get_report`,
@@ -299,7 +304,7 @@ not intend. Do all of them before any shared or production deployment.
 - **Verify:** `EXPLAIN` uses `idx_*_triggered_at`; response time is flat from 100 to
   100 000 incidents in a seeded database.
 
-### P1-7 Synchronous NIM calls hold request threads for up to 9 minutes (M)
+### P1-7 Synchronous NIM calls hold request threads for up to 9 minutes (M) [DONE]
 
 - **Evidence:** `CAUSA_NIM_TIMEOUT_S` defaults to 180 s and `/propose` makes up to
   three NIM calls in the request thread.
@@ -310,7 +315,7 @@ not intend. Do all of them before any shared or production deployment.
 - **Verify:** a NIM stub that sleeps 120 s makes `/propose` return in about 60 s
   with a rules-only plan.
 
-### P1-8 Remediation worker has no health endpoint (S)
+### P1-8 Remediation worker has no health endpoint (S) [DONE]
 
 - **Evidence:** the worker chart has no probes; a wedged worker looks healthy.
 - **Change:** write a heartbeat timestamp file under `/tmp` each poll; add an
@@ -318,7 +323,7 @@ not intend. Do all of them before any shared or production deployment.
 - **Verify:** `helm template` shows the probe; killing the loop (test hook)
   fails the probe.
 
-### P1-9 Structured logs with incident correlation (S)
+### P1-9 Structured logs with incident correlation (S) [DONE]
 
 - **Change:** one `logging.Formatter` that emits JSON with `incident_id` and
   `plan_id` when present in `extra`; enable with `LOG_FORMAT=json`. Update the
@@ -326,7 +331,7 @@ not intend. Do all of them before any shared or production deployment.
 - **Verify:** one incident can be traced across ingest → RCA → dashboard → worker
   with a single `incident_id` query in Loki.
 
-### P1-10 Backup, restore and lease drills (S, process)
+### P1-10 Backup, restore and lease drills (S, process) [DONE]
 
 - **Evidence:** required by `production-readiness.md`; the lease drill script
   exists (`scripts/drill-remediation-leases.sh`) but there is no backup/restore
@@ -338,7 +343,7 @@ not intend. Do all of them before any shared or production deployment.
 
 ## 4. P1 — Build, dependencies and CI
 
-### P1-11 Unpinned dependencies broke the dashboard silently (M)
+### P1-11 Unpinned dependencies broke the dashboard silently (M) [DONE]
 
 - **Evidence:** `dashboard/backend/requirements.txt` has `fastapi>=0.115.0`; FastAPI
   0.165 removed `Query(enum=)` and the backend stopped importing. CI did not catch
@@ -349,7 +354,7 @@ not intend. Do all of them before any shared or production deployment.
   npm and GitHub Actions, grouped weekly.
 - **Verify:** `pip install -r requirements.lock` then the test suites pass.
 
-### P1-12 Root tests are not in CI (S) [IN PROGRESS]
+### P1-12 Root tests are not in CI (S) [DONE]
 
 - **Evidence:** `.github/workflows/eval.yml` only runs `pytest tests` inside
   `incident-detection`. The root `tests/` (dashboard, ack store, scorer, legacy
@@ -359,7 +364,7 @@ not intend. Do all of them before any shared or production deployment.
   `dashboard.backend.main` and calls `/health` with `TestClient`.
 - **Verify:** CI fails when `dashboard.backend.main` cannot import.
 
-### P1-13 Static analysis in CI (S) [IN PROGRESS]
+### P1-13 Static analysis in CI (S) [DONE]
 
 - **Change:** add `ruff` with rule sets `F` (pyflakes), `E9`, `B` (bugbear) and
   `S` (bandit subset) to CI. The code is pyflakes-clean today, so start strict for
@@ -367,20 +372,20 @@ not intend. Do all of them before any shared or production deployment.
 - **Verify:** CI fails on an undefined name (the class of bug behind the chaos
   harness `NameError`).
 
-### P1-14 Multi-arch images (S)
+### P1-14 Multi-arch images (S) [DONE]
 
 - **Evidence:** all three Dockerfiles download `linux/amd64` kubectl.
 - **Change:** use BuildKit's `ARG TARGETARCH` in the URL; build with
   `docker buildx --platform linux/amd64,linux/arm64` in CD.
 - **Verify:** `docker buildx build --platform linux/arm64` succeeds.
 
-### P1-15 Node version drift (S)
+### P1-15 Node version drift (S) [DONE]
 
 - **Evidence:** CI uses Node 22, the dashboard image builds with `node:20-alpine`.
 - **Change:** use `node:22-alpine` in `dashboard/Dockerfile` and add
   `"engines": {"node": ">=22"}` to `package.json`.
 
-### P1-16 Image vulnerability scanning (S)
+### P1-16 Image vulnerability scanning (S) [DONE]
 
 - **Change:** run `trivy image --exit-code 1 --severity CRITICAL` on each built
   image in CD.
@@ -389,7 +394,7 @@ not intend. Do all of them before any shared or production deployment.
 
 ## 4a. P1 — Security hardening
 
-### P1-17 Database roles created with password = role name (S)
+### P1-17 Database roles created with password = role name (S) [DONE]
 
 - **Evidence:** `helm/postgres/templates/schema-migrate-job.yaml:266,269`,
   `rca-engine-grants-job.yaml:80,83` and `configmap.yaml:232,237` create
@@ -406,7 +411,7 @@ not intend. Do all of them before any shared or production deployment.
 - **Verify:** `helm template` output contains no literal role passwords; logging in
   as `rca_engine` with the old default fails after the job runs.
 
-### P1-18 Source-file read through an unvalidated candidate name (S)
+### P1-18 Source-file read through an unvalidated candidate name (S) [DONE]
 
 - **Evidence:** `remediation/branches/applogic.py:65-72` builds
   `root / f"src/{node}/"` from `candidate.node_id` for any service not in
@@ -419,7 +424,7 @@ not intend. Do all of them before any shared or production deployment.
   to stay under the search root (same containment helper as `apply/github_pr._inside`).
 - **Verify:** `node_id="../../etc/passwd"` produces no excerpt and no plan spec.
 
-### P1-19 PR writer trusts the plan's `repo`; developer path baked in (S)
+### P1-19 PR writer trusts the plan's `repo`; developer path baked in (S) [DONE]
 
 - **Evidence:** `remediation/apply/github_pr.py:40` uses
   `patch.get("repo") or CAUSA_REMEDIATION_REPO`, so the repository the worker
@@ -433,7 +438,7 @@ not intend. Do all of them before any shared or production deployment.
   `file_ops` unless the active profile is `otel-demo`.
 - **Verify:** a plan with `patch.repo="/"` opens no PR and writes nothing.
 
-### P1-20 Two dashboard Helm charts have drifted (S)
+### P1-20 Two dashboard Helm charts have drifted (S) [DONE]
 
 - **Evidence:** `incident-detection/helm/causa-dashboard` (installed by
   `incident-detection/scripts/bootstrap.sh:62`) and
@@ -445,7 +450,9 @@ not intend. Do all of them before any shared or production deployment.
   `bootstrap.sh` at it, delete the other chart.
 - **Verify:** `git grep helm/causa-dashboard` returns nothing; `helm lint` passes.
 
-### P1-21 NetworkPolicy and pod hardening gaps (M)
+### P1-21 NetworkPolicy and pod hardening gaps (M) [PARTIAL]
+
+**Remaining:** Postgres ingress and worker egress policies exist; non-root security contexts for the remaining workloads are still open.
 
 - **Evidence:** only `causa-ingest`, `stage2-rca` and `causa-product-dashboard`
   ship a NetworkPolicy. Postgres (incident data, plans, ground truth) and the
@@ -457,7 +464,7 @@ not intend. Do all of them before any shared or production deployment.
   upstream images support it (Postgres, MinIO, Prometheus and Loki do).
 - **Verify:** from a pod in `default`, `pg_isready` against Postgres times out.
 
-### P1-22 Runbook link accepts any URL scheme (S)
+### P1-22 Runbook link accepts any URL scheme (S) [DONE]
 
 - **Evidence:** `dashboard/frontend/src/pages/IncidentInvestigation.jsx:393-394`
   renders the alert's `runbook_url` annotation directly as `href`. React 18 only
@@ -486,7 +493,9 @@ not intend. Do all of them before any shared or production deployment.
   3. Delete the root packages and the ported tests in one commit.
 - **Verify:** both suites pass; `git grep "^from contracts.types"` returns nothing.
 
-### P2-2 Two `scripts` namespace packages (S)
+### P2-2 Two `scripts` namespace packages (S) [CLOSED: no change needed]
+
+**Note:** verified: only one importable script module exists and no names collide; no change needed.
 
 - **Evidence:** root `scripts/` and `incident-detection/scripts/` both lack
   `__init__.py` and merge into one namespace package; imports such as
@@ -506,7 +515,7 @@ not intend. Do all of them before any shared or production deployment.
   the CAS and lease tests against both branches.
 - **Verify:** the store test suite runs once per backend and passes on both.
 
-### P2-4 Duplicate docs (S)
+### P2-4 Duplicate docs (S) [DONE]
 
 - **Evidence:** `docs/rca_kernel.md` and `docs/scorer_c4.md` exist in both
   `docs/` and `incident-detection/docs/`.
@@ -520,7 +529,7 @@ not intend. Do all of them before any shared or production deployment.
 - **Change:** one `runtime/util.py` (or `contracts/time.py`) with tested versions;
   replace copies. Do this only alongside other edits to those files.
 
-### P2-6 `upsert_proposed` and `create_proposed` event payload duplication (S) [IN PROGRESS]
+### P2-6 `upsert_proposed` and `create_proposed` event payload duplication (S) [DONE]
 
 - **Evidence:** the "proposed" event payload is built twice in `create_proposed`.
 - **Change:** build it once before the branch.
@@ -533,7 +542,7 @@ not intend. Do all of them before any shared or production deployment.
 
 ---
 
-### P2-16 Unused graph builders (S)
+### P2-16 Unused graph builders (S) [DONE]
 
 - **Evidence:** `incident-detection/graphs/construction.py` exports
   `build_infrastructure_graph`, `build_service_dependency_graph` and
@@ -542,7 +551,7 @@ not intend. Do all of them before any shared or production deployment.
 - **Change:** delete them and their tests together with P2-1, or move the one
   still-useful piece (`derive_call_type`) next to its caller.
 
-### P2-17 Investigation actions fail silently (S)
+### P2-17 Investigation actions fail silently (S) [DONE]
 
 - **Evidence:** `IncidentInvestigation.jsx:282` (`onAck`) and `:359,369`
   (feedback buttons) have no `catch`. Feedback always fails without Postgres
@@ -552,7 +561,7 @@ not intend. Do all of them before any shared or production deployment.
 - **Change:** one `runAction` helper in the page that sets an error message shown
   with `ErrorMsg` and always reloads (same pattern as the inbox bulk actions).
 
-### P2-18 Service map ignores the absolute time window (S)
+### P2-18 Service map ignores the absolute time window (S) [DONE]
 
 - **Evidence:** `Graphs.jsx:52-53` deletes `start`/`end` from the scope, and
   `routers/graphs.py:25-27` only accepts `minutes`, so with an absolute range the
@@ -561,7 +570,7 @@ not intend. Do all of them before any shared or production deployment.
   with `check_time_range`) and call `get_service_edges(window=<end-start>, at=end)`;
   stop deleting them in `Graphs.jsx`.
 
-### P2-19 Remediation stats stop counting at 500 plans (S)
+### P2-19 Remediation stats stop counting at 500 plans (S) [DONE]
 
 - **Evidence:** `RemediationStore.stats` (`remediation_store.py:733-734`) counts
   `list_plans(limit=500)`, so "Total plans", "Awaiting review" and the success
@@ -584,7 +593,7 @@ with the holdout report from `eval.corpus_pipeline`.
   truth from being saved is fixed; re-run any scenarios that previously "ran" but
   stored nothing.
 
-### P2-9 Gate releases on holdout quality, not only calibration shape (S)
+### P2-9 Gate releases on holdout quality, not only calibration shape (S) [DONE]
 
 - **Evidence:** `eval/corpus_pipeline.build_release` sets `release_ready` when the
   calibration mapping is non-constant; holdout top-1, mean reciprocal rank and
@@ -639,7 +648,7 @@ with the holdout report from `eval.corpus_pipeline`.
 - **Verify:** a harness run against a stub store with two opened incidents writes
   two links; the join returns both reports with the run's ground truth.
 
-### P2-14 Corpus split can separate incidents from the same chaos run (S)
+### P2-14 Corpus split can separate incidents from the same chaos run (S) [DONE]
 
 - **Evidence:** `eval/corpus_pipeline.split_rows` (line 70) hashes each incident
   independently within its stratum. Multi-fault scenarios produce several
@@ -650,7 +659,7 @@ with the holdout report from `eval.corpus_pipeline`.
   minute, or the P2-13 ground-truth ID) instead of `incident_id`, so a run stays
   in one split.
 
-### P2-15 Fault classifier keyword scoring is noisy (S)
+### P2-15 Fault classifier keyword scoring is noisy (S) [DONE]
 
 - **Evidence:** `classify/classifier.py:15-31` — patterns lack word boundaries
   (`bug` matches "debug", `host` matches "localhost"/"hostname", `memory`/`cpu`
@@ -667,20 +676,20 @@ with the holdout report from `eval.corpus_pipeline`.
 
 ## 7. P3 — Product and operator experience
 
-### P3-1 Roles in the dashboard (M)
+### P3-1 Roles in the dashboard (M) [DONE]
 
 With P0-4 in place, map identities to `viewer` and `approver` via an env
 allowlist (`CAUSA_APPROVERS=alice@x,bob@x`). Hide approve/reject for viewers and
 enforce it in the routes.
 
-### P3-2 Notifications (M)
+### P3-2 Notifications (M) [DONE]
 
 Post to a Slack/Teams webhook when a plan is proposed, approved, fails, or
 rolls back. Use the existing `remediation_events` insert as the hook; one
 outbound HTTP call with a short timeout, failures logged, never blocking the
 state change.
 
-### P3-3 Audit export (S)
+### P3-3 Audit export (S) [DONE]
 
 `GET /api/remediation/plans/{id}/audit.json` returning the plan, spec, events and
 approver identities; link it from the review page.
@@ -690,12 +699,14 @@ approver identities; link it from the review page.
 Group alerts that share a root-cause candidate within a time window so the
 inbox shows one incident per cause instead of one per alert.
 
-### P3-5 Accessibility pass (S)
+### P3-5 Accessibility pass (S) [PARTIAL]
+
+**Remaining:** status regions and the bulk toolbar label are done; focus order in the review dialog is still open.
 
 Keyboard focus order on the review modal, `aria-live` for status messages, and
 contrast checks on status chips.
 
-### P3-6 Runbook links on plans (S)
+### P3-6 Runbook links on plans (S) [DONE]
 
 Show the alert's `runbook_url` (already stored in `telemetry_refs`) on the
 remediation review page next to the proposed action.
@@ -706,13 +717,13 @@ remediation review page next to the proposed action.
 
 | Milestone | Status | Contents | Exit criteria |
 | --- | --- | --- | --- |
-| M1 — Safe proposals | IN PROGRESS | P0-1, P0-3, P0-5, P0-6, P0-7, P0-8, P1-12, P1-13 | All P0 tests green in CI; root tests run in CI |
-| M2 — Accountable approvals | TODO | P0-4, P0-2, P3-3, P1-17, P1-18, P1-19, P1-22 | Approvals require a proxy identity; two-person rule works when configured; no default role passwords |
-| M3 — Reliable pipeline | TODO | P1-1 to P1-5, P1-8, P1-11, P1-20, P1-21 | Dead-letter and abandonment metrics exposed; pooled connections; lock files; one dashboard chart |
-| M4 — Scale and ops | TODO | P1-6, P1-7, P1-9, P1-10, P1-14 to P1-16 | 100k-incident load test flat; drills documented and run once |
-| M5 — Clean codebase | TODO | P2-1 to P2-6, P2-16 to P2-19 | One kernel, one store implementation, no duplicate docs |
-| M6 — Evidence for automation | TODO | P2-13, P2-14, P2-8 to P2-12, P2-15 | Ground truth joins reports; holdout report meets the release minimums per stratum |
-| M7 — Operator experience | TODO | P3-1, P3-2, P3-4 to P3-6 | Roles enforced; notifications delivered |
+| M1 — Safe proposals | DONE | P0-1, P0-3, P0-5, P0-6, P0-7, P0-8, P1-12, P1-13 | All P0 tests green in CI; root tests run in CI |
+| M2 — Accountable approvals | PARTIAL | P0-4, P0-2, P3-3, P1-17, P1-18, P1-19, P1-22 | Approvals require a proxy identity; two-person rule works when configured; no default role passwords |
+| M3 — Reliable pipeline | PARTIAL | P1-1 to P1-5, P1-8, P1-11, P1-20, P1-21 | Dead-letter and abandonment metrics exposed; pooled connections; lock files; one dashboard chart |
+| M4 — Scale and ops | PARTIAL | P1-6, P1-7, P1-9, P1-10, P1-14 to P1-16 | 100k-incident load test flat; drills documented and run once |
+| M5 — Clean codebase | PARTIAL | P2-1 to P2-6, P2-16 to P2-19 | One kernel, one store implementation, no duplicate docs |
+| M6 — Evidence for automation | PARTIAL | P2-13, P2-14, P2-8 to P2-12, P2-15 | Ground truth joins reports; holdout report meets the release minimums per stratum |
+| M7 — Operator experience | PARTIAL | P3-1, P3-2, P3-4 to P3-6 | Roles enforced; notifications delivered |
 
 M1 and M2 are required before any deployment outside a local kind cluster. M6
 is required before anyone considers `CAUSA_REMEDIATION_AUTO_APPLY=1`.
