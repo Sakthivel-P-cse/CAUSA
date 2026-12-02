@@ -179,12 +179,16 @@ class RCAStore:
             conn.execute(
                 """
                 INSERT INTO rca_reports (
-                    triggered_at, incident_id, root_cause_summary, origin_candidates,
-                    amplifier_nodes, blast_radius, anomaly_scores, evidence, timeline
-                ) VALUES (NOW(), %s, %s, '[]', '[]', '[]', '{}', '[]', '[]')
+                    triggered_at, alert_name, alerted_service, incident_id, root_cause_summary,
+                    origin_candidates, amplifier_nodes, blast_radius, anomaly_scores, evidence, timeline
+                )
+                SELECT NOW(), COALESCE(i.alert_name, 'unknown'), i.alerted_service, %s, %s,
+                       '[]', '[]', '[]', '{}', '[]', '[]'
+                FROM (SELECT 1) AS seed
+                LEFT JOIN incidents i ON i.incident_id = %s
                 ON CONFLICT (incident_id) WHERE incident_id IS NOT NULL DO NOTHING
                 """,
-                (incident_id, f"RCA abstained: processing_failed ({reason[:200]})"),
+                (incident_id, f"RCA abstained: processing_failed ({reason[:200]})", incident_id),
             )
         except Exception:
             logger.exception("Could not record abandoned abstain report for %s", incident_id)
