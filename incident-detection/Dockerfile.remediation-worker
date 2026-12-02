@@ -5,8 +5,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
   && curl -fsSL -o /usr/local/bin/kubectl https://dl.k8s.io/release/v1.31.0/bin/linux/${TARGETARCH}/kubectl \
   && chmod +x /usr/local/bin/kubectl \
   && rm -rf /var/lib/apt/lists/*
-COPY incident-detection/requirements-devc.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt httpx psycopg[binary]
+COPY incident-detection/requirements-devc.txt incident-detection/requirements.lock /tmp/
+RUN pip install --no-cache-dir -c /tmp/requirements.lock -r /tmp/requirements-devc.txt httpx psycopg[binary]
 COPY incident-detection /app/incident-detection
 COPY dashboard /app/dashboard
 ENV PYTHONPATH=/app:/app/incident-detection
