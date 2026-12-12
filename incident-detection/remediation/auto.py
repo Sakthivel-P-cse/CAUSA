@@ -24,12 +24,8 @@ def auto_remediate_from_report(report: dict[str, Any]) -> dict[str, Any] | None:
     if not incident_id:
         return {"skipped": True, "reason": "no_incident_id"}
 
-    try:
-        from remediation.service import propose_for_report
-        from dashboard.backend.remediation_store import RemediationStore, StaleStateError
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("auto remediate imports failed: %s", exc)
-        return {"skipped": True, "reason": str(exc)}
+    from remediation.service import propose_for_report
+    from dashboard.backend.remediation_store import RemediationStore, StaleStateError
 
     result = propose_for_report(report)
     if not result.get("ok") or not result.get("plan"):
@@ -56,8 +52,8 @@ def auto_remediate_from_report(report: dict[str, Any]) -> dict[str, Any] | None:
                     if check_plan_executable(spec, for_auto=True).allowed:
                         store.set_status(row["id"], "approved", decided_by="auto", expected=row)
                         return {"ok": True, "plan_id": row["id"], "status": "approved", "auto_approved": True}
-                except Exception:
-                    pass
+                except ValueError as exc:
+                    logger.warning("discarding invalid automatic plan: %s", exc)
             return {"skipped": True, "reason": "plan_already_exists", "plan_id": row.get("id")}
         # A plan rejected before any mutation is safe to re-evaluate after a
         # policy/configuration correction. Never auto-retry an attempted
@@ -92,8 +88,8 @@ def auto_remediate_from_report(report: dict[str, Any]) -> dict[str, Any] | None:
                         "auto_approved": True,
                         "retry": True,
                     }
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("safe auto-retry failed: %s", exc)
+            except ValueError as exc:
+                logger.warning("discarding invalid automatic plan: %s", exc)
 
     try:
         saved = store.upsert_proposed(result["plan"])
@@ -115,8 +111,8 @@ def auto_remediate_from_report(report: dict[str, Any]) -> dict[str, Any] | None:
                 store.add_event(saved["id"], "auto_approved", {"policy": decision.to_dict()})
                 return {"ok": True, "plan_id": saved["id"], "status": "approved", "auto_approved": True}
             store.add_event(saved["id"], "auto_approve_denied", decision.to_dict())
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("auto-approve failed: %s", exc)
+        except ValueError as exc:
+            logger.warning("discarding invalid automatic plan: %s", exc)
             store.add_event(saved["id"], "auto_approve_error", {"error": str(exc)})
     elif auto_apply and not isinstance(plan_spec, dict):
         store.add_event(saved["id"], "auto_approve_skipped", {"reason": "no_plan_spec"})

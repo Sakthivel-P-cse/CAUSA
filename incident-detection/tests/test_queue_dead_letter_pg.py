@@ -141,6 +141,49 @@ def test_terminal_report_failure_keeps_rca_trigger(monkeypatch):
         assert not conn.execute("SELECT 1 FROM rca_trigger_queue WHERE incident_id = %s", (incident,)).fetchone()
 
 
+def test_automatic_proposal_retries_from_saved_report(monkeypatch):
+    import psycopg
+
+    from remediation import auto
+    from rca.store import RCAStore
+
+    monkeypatch.setenv("CAUSA_REMEDIATION_AUTO_PROPOSE", "1")
+    delivered = []
+
+    def propose(report):
+        delivered.append(report)
+        if len(delivered) == 1:
+            raise OSError("temporary proposal outage")
+        return {"ok": True}
+
+    monkeypatch.setattr(auto, "auto_remediate_from_report", propose)
+    store = RCAStore(connect_factory=lambda: psycopg.connect(DSN, autocommit=True))
+    incident = f"inc-{uuid.uuid4().hex}"
+    with store._connect() as conn:
+        conn.execute("DELETE FROM rca_trigger_queue")
+        conn.execute(
+            """INSERT INTO rca_reports (incident_id, alert_name, inference_evidence)
+               VALUES (%s, 'saved', '{"scoring_artifact_sha256":"fixture"}')""",
+            (incident,),
+        )
+    def analyze(_incident):
+        pytest.fail("saved report should avoid rerunning RCA")
+
+    store.enqueue_trigger([incident])
+    try:
+        with pytest.raises(OSError, match="temporary proposal outage"):
+            store.process_trigger(analyze)
+        with store._connect() as conn:
+            conn.execute("UPDATE rca_trigger_queue SET lease_until = NULL WHERE incident_id=%s", (incident,))
+        assert store.process_trigger(analyze)
+        assert len(delivered) == 2
+        assert delivered[1]["scoring_artifact_sha256"] == "fixture"
+    finally:
+        with store._connect() as conn:
+            conn.execute("DELETE FROM rca_trigger_queue WHERE incident_id=%s", (incident,))
+            conn.execute("DELETE FROM rca_reports WHERE incident_id=%s", (incident,))
+
+
 def test_contaminated_window_preserves_existing_baseline():
     from datetime import datetime, timedelta, timezone
 

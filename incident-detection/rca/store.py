@@ -149,7 +149,8 @@ class RCAStore:
         heartbeat = threading.Thread(target=renew, daemon=True)
         heartbeat.start()
         try:
-            process(row[0])
+            if not self._reconcile_auto_proposal(row[0]):
+                process(row[0])
         except Exception as exc:
             with self._connect() as conn, conn.transaction():
                 attempts = conn.execute(
@@ -386,30 +387,24 @@ class RCAStore:
                     "RCA report for incident %s already exists; skipped duplicate insert",
                     incident.incident_id,
                 )
-                return
-        report_payload = {
-            "incident_id": incident.incident_id,
-            "id": incident.incident_id,
-            "alert_name": incident.alert_name,
-            "alerted_service": incident.alerted_service,
-            "root_cause_service": top.node_id if top else None,
-            "failure_type": (
-                result.fault_class.value
-                if hasattr(result.fault_class, "value")
-                else result.fault_class
-            ),
-            "root_cause_summary": summary,
-            "confidence_score": top.confidence if top else 0.0,
-            "scoring_artifact_sha256": result.scoring_artifact_sha256,
-            "origin_candidates": origin_candidates,
-            "timeline": timeline,
-            "blast_radius": blast_radius,
-            "trace_id": telemetry.trace_id or incident.trace_id,
-        }
-        try:
-            from remediation.auto import auto_remediate_from_report
+        self._reconcile_auto_proposal(incident.incident_id)
 
-            rem = auto_remediate_from_report(report_payload)
-            logger.info("auto remediation for %s: %s", incident.incident_id, rem)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("auto remediation failed for %s: %s", incident.incident_id, exc)
+    def _reconcile_auto_proposal(self, incident_id: str) -> bool:
+        if os.getenv("CAUSA_REMEDIATION_AUTO_PROPOSE") not in ("1", "true", "True", "yes", "YES"):
+            return False
+        with self._connect() as conn:
+            row = conn.execute(
+                """SELECT to_jsonb(r) FROM rca_reports r
+                   WHERE incident_id = %s
+                     AND COALESCE(root_cause_summary, '') NOT ILIKE '%%missing_anomaly_baselines%%'""",
+                (incident_id,),
+            ).fetchone()
+        if not row:
+            return False
+        from remediation.auto import auto_remediate_from_report
+
+        report = row[0]
+        report["scoring_artifact_sha256"] = (report.get("inference_evidence") or {}).get("scoring_artifact_sha256")
+        outcome = auto_remediate_from_report(report)
+        logger.info("auto remediation for %s: %s", incident_id, outcome)
+        return True
