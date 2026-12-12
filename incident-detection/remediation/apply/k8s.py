@@ -13,6 +13,7 @@ from remediation.plan_schema import (
     TypedPlanSpec,
     cluster_name,
     configured_cluster_name,
+    configured_kubectl_context,
     fingerprint_payload,
     is_k8s_name,
 )
@@ -32,6 +33,14 @@ class KubectlOutcomeUnknown(RuntimeError):
     pass
 
 
+def _in_cluster() -> bool:
+    return bool(
+        os.getenv("KUBERNETES_SERVICE_HOST")
+        and os.getenv("KUBERNETES_SERVICE_PORT")
+        and os.path.isfile("/var/run/secrets/kubernetes.io/serviceaccount/token")
+    )
+
+
 def _is_mutating(args: list[str]) -> bool:
     if not args:
         return False
@@ -41,14 +50,15 @@ def _is_mutating(args: list[str]) -> bool:
 
 
 def _kubectl(args: list[str], *, input_text: str | None = None, timeout: int = 60) -> tuple[int, str, str]:
-    context = os.getenv("CONTEXT") or os.getenv("KUBECTL_CONTEXT") or ""
+    context = configured_kubectl_context()
     cmd = ["kubectl"]
     plugin = bool(args and args[0] in ("arollouts", "argo"))
-    if context and not plugin:
-        cmd += ["--context", context]
-    cmd += args
-    if context and plugin:
-        cmd += ["--context", context]
+    target = []
+    if context:
+        target = ["--context", context]
+    elif _in_cluster():
+        target = ["--kubeconfig", "/dev/null"]
+    cmd += args + target if plugin else target + args
     try:
         proc = subprocess.run(
             cmd,
@@ -77,10 +87,9 @@ def _plan_spec(plan_row: dict[str, Any]) -> TypedPlanSpec | None:
         return None
     try:
         spec = TypedPlanSpec.from_dict(raw)
-        context = configured_cluster_name()
-        if not context:
-            code, out, _ = _kubectl(["config", "current-context"])
-            context = out.strip() if code == 0 else ""
+        context = configured_kubectl_context()
+        if not context and _in_cluster():
+            context = configured_cluster_name()
         if not context or context != spec.target.cluster:
             raise ValueError("execution context differs from approved target; re-propose plan")
         return spec
@@ -246,10 +255,10 @@ def rollback_config_patch(plan_row: dict[str, Any]) -> dict[str, Any]:
     return apply_exact_flagd_patch(plan_row, use_inverse=True)
 
 
-def read_workload_revision(name: str, namespace: str = DEFAULT_NS) -> dict[str, Any]:
-    code, out, err = _kubectl(
-        ["get", "rollout", name, "-n", namespace, "-o", "json"],
-    )
+def read_workload_revision(name: str, namespace: str = DEFAULT_NS, *, deployment_only: bool = False) -> dict[str, Any]:
+    code, out, err = 1, "", ""
+    if not deployment_only:
+        code, out, err = _kubectl(["get", "rollout", name, "-n", namespace, "-o", "json"])
     if code == 0 and out:
         obj = json.loads(out)
         return {
@@ -268,6 +277,7 @@ def read_workload_revision(name: str, namespace: str = DEFAULT_NS) -> dict[str, 
     if code2 != 0:
         raise RuntimeError(f"get workload {name}: {err or err2}")
     obj = json.loads(out2)
+    workload_uid = (obj.get("metadata") or {}).get("uid")
     rs_code, rs_out, _ = _kubectl(
         [
             "get",
@@ -281,19 +291,26 @@ def read_workload_revision(name: str, namespace: str = DEFAULT_NS) -> dict[str, 
         ]
     )
     revision = None
+    rollback_template = None
     if rs_code == 0 and rs_out:
-        revisions: list[int] = []
+        revisions = {}
         for item in json.loads(rs_out).get("items") or []:
             meta = item.get("metadata") or {}
             owners = meta.get("ownerReferences") or []
-            if not any(ref.get("kind") == "Deployment" and ref.get("name") == name for ref in owners):
+            if not workload_uid or not any(
+                ref.get("kind") == "Deployment" and ref.get("name") == name and ref.get("uid") == workload_uid
+                for ref in owners
+            ):
                 continue
             rev = str((meta.get("annotations") or {}).get("deployment.kubernetes.io/revision") or "")
             if rev.isdigit():
-                revisions.append(int(rev))
-        revisions.sort(reverse=True)
-        if len(revisions) > 1:
-            revision = str(revisions[1])
+                revisions[int(rev)] = (item.get("spec") or {}).get("template")
+        current = str(((obj.get("metadata") or {}).get("annotations") or {}).get("deployment.kubernetes.io/revision") or "")
+        previous = max((rev for rev in revisions if current.isdigit() and rev < int(current)), default=None)
+        if previous is not None and isinstance(revisions[previous], dict):
+            revision = str(previous)
+            rollback_template = revisions[previous]
+            (rollback_template.get("metadata", {}).get("labels") or {}).pop("pod-template-hash", None)
     images = [
         c.get("image")
         for c in ((((obj.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or [])
@@ -302,9 +319,11 @@ def read_workload_revision(name: str, namespace: str = DEFAULT_NS) -> dict[str, 
         "kind": "Deployment",
         "name": name,
         "namespace": namespace,
+        "uid": workload_uid,
         "resource_version": str((obj.get("metadata") or {}).get("resourceVersion") or ""),
         "images": images,
         "revision": revision,
+        "rollback_template": rollback_template,
         "replicas": (obj.get("spec") or {}).get("replicas"),
         "resources": ((((obj.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or [{}])[0].get(
             "resources"
@@ -322,33 +341,34 @@ def apply_dependency_rollback(plan_row: dict[str, Any]) -> dict[str, Any]:
         return {"attempted": False, "reason": f"{node or 'missing'} not in allowlist"}
     if not is_k8s_name(node):
         return {"attempted": False, "status": "failed", "error": f"invalid workload name {node!r}"}
-    ns = (spec.target.namespace if spec else None) or DEFAULT_NS
-    patch = (spec.change.patch if spec else {}) or {}
-    target_revision = patch.get("revision") or (spec.target.revision if spec else None)
-    kind = (spec.target.kind if spec else None) or "Deployment"
-
-    if kind == "Rollout" or _rollout_exists(node, ns):
-        if target_revision:
-            code, out, err = _kubectl(
-                ["arollouts", "undo", node, "-n", ns, "--to-revision", str(target_revision)],
-            )
-        else:
-            code, out, err = _kubectl(["arollouts", "abort", node, "-n", ns])
-        return {
-            "attempted": True,
-            "mode": "argo_rollout_undo",
-            "status": "succeeded" if code == 0 else "failed",
-            "revision": target_revision,
-            "stdout": (out or "")[:300],
-            "stderr": (err or "")[:500],
-        }
-
-    if target_revision:
-        code, out, err = _kubectl(
-            ["rollout", "undo", f"deploy/{node}", f"--to-revision={target_revision}", "-n", ns]
-        )
-    else:
-        code, out, err = _kubectl(["rollout", "undo", f"deploy/{node}", "-n", ns])
+    ns, kind, target_revision = spec.target.namespace, spec.target.kind, spec.target.revision
+    patch_revision = spec.change.patch.get("revision")
+    if (
+        node != spec.target.name
+        or kind != "Deployment"
+        or not target_revision
+        or not str(target_revision).isdigit()
+        or str(patch_revision) != str(target_revision)
+    ):
+        return {"attempted": False, "status": "failed", "error": "rollback requires the approved Deployment and exact revision"}
+    try:
+        live = read_workload_revision(node, ns, deployment_only=True)
+    except (RuntimeError, ValueError) as exc:
+        return {"attempted": False, "status": "failed", "error": str(exc)}
+    if (
+        fingerprint_payload(live) != spec.before_fingerprint
+        or str(live.get("revision")) != str(target_revision)
+        or not live.get("resource_version")
+        or not live.get("rollback_template")
+    ):
+        return {"attempted": False, "status": "failed", "error": "approved workload state or revision changed; re-propose"}
+    patch = [
+        {"op": "test", "path": "/metadata/resourceVersion", "value": live["resource_version"]},
+        {"op": "replace", "path": "/spec/template", "value": live["rollback_template"]},
+    ]
+    code, out, err = _kubectl(
+        ["patch", f"deploy/{node}", "-n", ns, "--type", "json", "-p", json.dumps(patch)]
+    )
     return {
         "attempted": True,
         "mode": "deployment_rollout_undo",

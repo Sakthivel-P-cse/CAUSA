@@ -7,7 +7,7 @@ import pytest
 
 from remediation.apply import k8s
 from remediation.branches import stubs
-from remediation.plan_schema import ExactTarget, PlanChange, SLOGate, TypedPlanSpec
+from remediation.plan_schema import ExactTarget, PlanChange, SLOGate, TypedPlanSpec, fingerprint_payload
 from remediation.slo import SLOSnapshot, evaluate_gates
 from remediation import worker
 
@@ -54,6 +54,7 @@ def test_config_inverse_preserves_other_flags_with_current_version(monkeypatch):
 
 def test_wrong_cluster_cannot_mutate(monkeypatch):
     monkeypatch.setenv('CONTEXT','other-cluster')
+    monkeypatch.setenv('CAUSA_CLUSTER_NAME', 'test-cluster')
     read=Mock(); call=Mock(); monkeypatch.setattr(k8s,'read_flagd_config',read);monkeypatch.setattr(k8s,'_kubectl',call)
     assert not k8s.apply_config_patch({'plan_spec':spec().to_dict()})['attempted']
     read.assert_not_called();call.assert_not_called()
@@ -125,14 +126,8 @@ def test_rollback_context_mismatch_cannot_fall_back_to_row(monkeypatch):
     assert not out['attempted'];call.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    'revision, command',
-    [
-        ('7', ['arollouts', 'undo', 'payment', '-n', 'otel-demo', '--to-revision', '7']),
-        (None, ['arollouts', 'abort', 'payment', '-n', 'otel-demo']),
-    ],
-)
-def test_argo_rollback_failure_does_not_run_a_different_action(monkeypatch, revision, command):
+@pytest.mark.parametrize('revision', ['7', None])
+def test_argo_rollback_does_not_substitute_abort(monkeypatch, revision):
     s = spec('rollback_to_last_good')
     s.target = ExactTarget('test-cluster', 'otel-demo', 'Rollout', 'payment', revision=revision)
     s.change = PlanChange('test', {'revision': revision}, {'revision': 'current'})
@@ -142,8 +137,37 @@ def test_argo_rollback_failure_does_not_run_a_different_action(monkeypatch, revi
     out = k8s.apply_dependency_rollback({'plan_spec': s.to_dict()})
 
     assert out['status'] == 'failed'
-    assert out['revision'] == revision
-    call.assert_called_once_with(command)
+    assert not out['attempted']
+    call.assert_not_called()
+
+
+@pytest.mark.parametrize('resource_version', ['10', '11'])
+def test_rollback_checks_exact_workload_before_undo(monkeypatch, resource_version):
+    template = {'spec': {'containers': [{'name': 'payment', 'image': 'payment:previous'}]}}
+    state = {'kind': 'Deployment', 'revision': '7', 'resource_version': '10', 'rollback_template': template}
+    live = Mock(return_value={**state, 'resource_version': resource_version})
+    monkeypatch.setattr(k8s, 'read_workload_revision', live)
+    call = Mock(return_value=(0, '', ''))
+    monkeypatch.setattr(k8s, '_kubectl', call)
+    s = spec('rollback_to_last_good')
+    s.target = ExactTarget('test-cluster', 'otel-demo', 'Deployment', 'payment', revision='7')
+    s.change = PlanChange('test', {'revision': '7'}, {'revision': 'current'})
+    s.before_fingerprint = fingerprint_payload(state)
+
+    out = k8s.apply_dependency_rollback({'plan_spec': s.to_dict()})
+
+    live.assert_called_once_with('payment', 'otel-demo', deployment_only=True)
+    if resource_version == '10':
+        assert out['status'] == 'succeeded'
+        args = call.call_args.args[0]
+        assert args[:-1] == ['patch', 'deploy/payment', '-n', 'otel-demo', '--type', 'json', '-p']
+        assert json.loads(args[-1]) == [
+            {'op': 'test', 'path': '/metadata/resourceVersion', 'value': '10'},
+            {'op': 'replace', 'path': '/spec/template', 'value': template},
+        ]
+    else:
+        assert not out['attempted']
+        call.assert_not_called()
 
 
 def test_unknown_preflight_stops_fresh_required_plan(monkeypatch):

@@ -1,4 +1,4 @@
-"""Dependency deep branch — rollback to recorded last-good revision."""
+"""Dependency deep branch — rollback to a recorded previous revision."""
 
 from __future__ import annotations
 
@@ -30,11 +30,11 @@ def propose_rollback(candidate: RootCauseCandidate, *, incident_id: str = "", co
 
         live = read_workload_revision(candidate.node_id, ns)
         prior_rev = live.get("revision")
-        if not prior_rev and live.get("kind") != "Rollout":
-            raise ValueError(f"no prior revision found for {candidate.node_id}")
+        if live.get("kind") != "Deployment" or not prior_rev:
+            raise ValueError(f"no exact previous Deployment revision verified for {candidate.node_id}")
         before_fp = fingerprint_payload(live)
         risk, approvals = risk_tier_for("rollback_to_last_good", conf)
-        target_kind = "Rollout" if live.get("kind") == "Rollout" else "Deployment"
+        target_kind = "Deployment"
         spec = TypedPlanSpec(
             action="rollback_to_last_good",
             fault_class="Dependency",

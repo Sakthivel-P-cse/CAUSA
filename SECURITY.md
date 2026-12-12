@@ -26,6 +26,14 @@ Use a CNI that enforces NetworkPolicy, prevent direct access to the dashboard,
 and configure the proxy to strip any client-supplied identity header and set it
 from the authenticated session.
 
+For local Kubernetes remediation, set `CONTEXT` or `KUBECTL_CONTEXT` to the
+kubeconfig context to approve and execute against. In-cluster workers without
+an explicit context use their mounted service account and identify that
+cluster using `CAUSA_CLUSTER_NAME`.
+Dependency rollback requires an exact, previously recorded Deployment revision
+and current workload state. Review the revision's operational history before
+approval. Argo Rollout recovery requires an operator.
+
 Production startup intentionally fails when remediation Postgres persistence is
 unavailable. The JSON remediation store is permitted only for explicit
 single-process development via `CAUSA_REMEDIATION_ALLOW_FILE_STORE=1`.

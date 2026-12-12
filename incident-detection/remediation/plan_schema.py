@@ -17,13 +17,12 @@ from runtime import profile as runtime_profile
 DEFAULT_CLUSTER = "kind-gcp-demo-test"
 
 
+def configured_kubectl_context() -> str | None:
+    return os.getenv("CONTEXT") or os.getenv("KUBECTL_CONTEXT") or None
+
+
 def configured_cluster_name() -> str | None:
-    return (
-        os.getenv("CAUSA_CLUSTER_NAME")
-        or os.getenv("CONTEXT")
-        or os.getenv("KUBECTL_CONTEXT")
-        or None
-    )
+    return configured_kubectl_context() or os.getenv("CAUSA_CLUSTER_NAME") or None
 
 
 def cluster_name() -> str:
