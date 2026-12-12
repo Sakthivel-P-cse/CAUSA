@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import sys
+import os
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -54,6 +58,44 @@ def test_ranked_ids_from_candidates():
         [{"node_id": "a"}, {"node_id": "b"}]
     ) == ["a", "b"]
     assert ranked_ids_from_candidates(None) == []
+
+
+def test_verified_link_exports_original_run_identity():
+    from contracts import FaultClass, Incident
+    from eval.live_store import LiveEvalStore
+    from ingest.trigger.state import IncidentStore
+
+    dsn = os.getenv("CAUSA_TEST_PG_DSN")
+    if not dsn:
+        pytest.skip("CAUSA_TEST_PG_DSN not set")
+    store = IncidentStore(dsn)
+    incident_id, run_id = uuid.uuid4().hex, uuid.uuid4().hex
+    start = datetime.now(timezone.utc) - timedelta(minutes=1)
+    end = start + timedelta(minutes=2)
+    case = Incident(incident_id, "checkout", FaultClass.DEPENDENCY, start, end)
+    with store._connect() as conn:
+        conn.execute(
+            "INSERT INTO incidents (incident_id, alert_name, namespace, window_start, window_end) VALUES (%s,'test','demo',%s,%s)",
+            (incident_id, start, end),
+        )
+        conn.execute("INSERT INTO rca_reports (incident_id, alert_name) VALUES (%s,'test')", (incident_id,))
+    try:
+        with pytest.raises(ValueError, match="overlapping incident"):
+            store.write_ground_truth(
+                case, labeler="operator", topology_id="cluster:other", verified_at=start,
+                run_id=run_id, linked_namespace="other",
+            )
+        store.write_ground_truth(
+            case, labeler="operator", topology_id="cluster:demo", verified_at=start,
+            run_id=run_id, linked_namespace="demo",
+        )
+        rows = LiveEvalStore(dsn).join_reports_groundtruth()
+        assert any(row["incident_id"] == incident_id and row["run_id"] == run_id for row in rows)
+    finally:
+        with store._connect() as conn:
+            conn.execute("DELETE FROM groundtruth.ground_truth WHERE incident_id=%s", (incident_id,))
+            conn.execute("DELETE FROM rca_reports WHERE incident_id=%s", (incident_id,))
+            conn.execute("DELETE FROM incidents WHERE incident_id=%s", (incident_id,))
 
 
 def test_evaluate_rows_metrics_path():

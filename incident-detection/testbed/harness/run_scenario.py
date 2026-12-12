@@ -50,7 +50,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from contracts import Incident, Window
+from contracts import FaultClass, Incident, Window
 
 from .catalog import Scenario, all_scenarios, get
 
@@ -607,6 +607,7 @@ def run_scenario(
         write_db=write_db,
         topology_id=f"{current_context}:{namespace}",
         injected=injected,
+        linked_namespace=namespace if incident_id else None,
     )
     return incidents
 
@@ -643,13 +644,18 @@ def _persist(
     write_db: bool,
     topology_id: str,
     injected: bool = True,
+    linked_namespace: str | None = None,
 ) -> None:
+    run_id = uuid.uuid4().hex
     for inc in incidents:
         record = asdict(inc)
         record["inject_start"] = inc.inject_start.isoformat()
         record["inject_end"] = inc.inject_end.isoformat()
         record["scenario"] = scenario.id
         record["dual_group"] = scenario.id if scenario.dual else None
+        record["run_id"] = run_id
+        record["topology_id"] = topology_id
+        record["injection_verified"] = injected
 
         if out_dir is not None:
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -668,6 +674,8 @@ def _persist(
                 topology_id=topology_id,
                 labeler=f"chaos-harness:{scenario.id}",
                 verified_at=_now() if injected else None,
+                run_id=run_id,
+                linked_namespace=linked_namespace,
                 label_notes=(
                     "Chaos Mesh AllInjected status confirmed"
                     if injected
@@ -684,6 +692,28 @@ def _persist(
             print(json.dumps({**asdict(inc),
                               "inject_start": inc.inject_start.isoformat(),
                               "inject_end": inc.inject_end.isoformat()}, indent=2))
+
+
+def _link_run(path: Path, incident_id: str, labeler: str) -> None:
+    from ingest.trigger.state import IncidentStore
+
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict) or raw.get("injection_verified") is not True:
+        raise ValueError("linking requires a verified harness run file")
+    run_id = uuid.UUID(raw["run_id"]).hex
+    topology = raw["topology_id"]
+    context, _, namespace = topology.rpartition(":")
+    start = datetime.fromisoformat(raw["inject_start"])
+    end = datetime.fromisoformat(raw["inject_end"])
+    if not context or not namespace or start.tzinfo is None or end.tzinfo is None or end <= start:
+        raise ValueError("run file has invalid topology or injection bounds")
+    case = Incident(incident_id, raw["true_root_node"], FaultClass(raw["fault_class"]), start, end)
+    IncidentStore().write_ground_truth(
+        case, topology_id=topology, labeler=labeler, verified_at=_now(),
+        run_id=run_id, linked_namespace=namespace,
+        label_notes=f"Operator linked verified harness run {run_id}",
+    )
+    logger.info("Linked harness run %s to incident %s", run_id, incident_id)
 
 
 def _print_catalog() -> None:
@@ -722,10 +752,21 @@ def main(argv: list[str] | None = None) -> int:
         help="actual Alertmanager/RCA incident id to label (single-fault scenarios only)",
     )
     p.add_argument("--out", type=Path, default=None, help="dir for ground-truth JSON")
+    p.add_argument("--link-run", type=Path, help="link a verified run file to an existing incident")
+    p.add_argument("--labeler", help="operator recording a verified run link")
     p.add_argument("--write-db", action="store_true", help="write to Postgres groundtruth schema")
     p.add_argument("--dry-run", action="store_true", help="don't apply/delete CRDs; print only")
     p.add_argument("--list", action="store_true", help="print the catalog and exit")
     args = p.parse_args(argv)
+
+    if args.link_run:
+        if args.scenario or args.dry_run or not args.incident_id or not (args.labeler or "").strip():
+            p.error("--link-run requires --incident-id and --labeler without --scenario or --dry-run")
+        try:
+            _link_run(args.link_run, args.incident_id, args.labeler.strip())
+        except (AttributeError, KeyError, OSError, TypeError, ValueError) as exc:
+            p.error(str(exc))
+        return 0
 
     if args.list or not args.scenario:
         _print_catalog()

@@ -165,13 +165,15 @@ spec:
                   topology_id    TEXT,
                   labeler        TEXT,
                   verified_at    TIMESTAMPTZ,
-                  label_notes    TEXT
+                  label_notes    TEXT,
+                  run_id         TEXT
               );
               ALTER TABLE groundtruth.ground_truth
                   ADD COLUMN IF NOT EXISTS topology_id TEXT,
                   ADD COLUMN IF NOT EXISTS labeler TEXT,
                   ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ,
-                  ADD COLUMN IF NOT EXISTS label_notes TEXT;
+                  ADD COLUMN IF NOT EXISTS label_notes TEXT,
+                  ADD COLUMN IF NOT EXISTS run_id TEXT;
 
               CREATE TABLE IF NOT EXISTS stage2_outbox (
                   id          BIGSERIAL   PRIMARY KEY,

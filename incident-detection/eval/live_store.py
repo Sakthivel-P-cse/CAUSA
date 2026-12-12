@@ -29,9 +29,10 @@ def dsn_from_env() -> str:
 _JOIN_SQL = """
 SELECT r.incident_id, r.root_cause_service, r.failure_type, r.confidence_score,
        r.origin_candidates, g.true_root_node, g.fault_class, r.alert_name,
-       g.topology_id, g.labeler, g.verified_at
+       g.topology_id, g.labeler, g.verified_at, g.run_id, g.inject_start, g.inject_end
 FROM rca_reports r
 JOIN groundtruth.ground_truth g ON r.incident_id = g.incident_id
+WHERE g.verified_at IS NOT NULL
 """
 
 
@@ -86,6 +87,9 @@ class LiveEvalStore:
                     "topology_id": row[8],
                     "labeler": row[9],
                     "verified_at": row[10].isoformat() if row[10] else None,
+                    "run_id": row[11],
+                    "inject_start": row[12].isoformat() if row[12] else None,
+                    "inject_end": row[13].isoformat() if row[13] else None,
                 }
             )
         return out

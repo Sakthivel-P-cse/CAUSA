@@ -96,6 +96,7 @@ def evaluate_rows(
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Live causa_eval ranking + class eval")
     p.add_argument("--dsn", default=None, help="override CAUSA_EVAL_DSN / PG*")
+    p.add_argument("--corpus-out", type=Path, help="export verified joined rows for eval.corpus_pipeline")
     p.add_argument(
         "--out",
         type=Path,
@@ -122,6 +123,9 @@ def main(argv: list[str] | None = None) -> int:
     result = evaluate_rows(rows, run_classifier=not args.no_classifier)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(result, indent=2) + "\n")
+    if args.corpus_out:
+        args.corpus_out.parent.mkdir(parents=True, exist_ok=True)
+        args.corpus_out.write_text(json.dumps(rows, indent=2) + "\n")
 
     m = result["metrics"]
     ft = result["failure_type"]

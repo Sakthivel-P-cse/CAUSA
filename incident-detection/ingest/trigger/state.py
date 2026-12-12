@@ -211,6 +211,8 @@ class IncidentStore:
         labeler: str,
         verified_at: datetime | None,
         label_notes: str | None = None,
+        run_id: str | None = None,
+        linked_namespace: str | None = None,
     ) -> None:
         """Persist a chaos run's known root into the role-isolated schema.
 
@@ -218,13 +220,22 @@ class IncidentStore:
         (``--allow-unverified``); the column is nullable so eval can filter on
         it rather than trusting every row equally.
         """
-        with self._connect() as conn:
-            conn.execute(
+        with self._connect() as conn, conn.transaction():
+            if linked_namespace is not None:
+                found = conn.execute(
+                    """SELECT 1 FROM incidents
+                       WHERE incident_id=%s AND namespace=%s
+                         AND window_start <= %s AND window_end >= %s""",
+                    (incident.incident_id, linked_namespace, incident.inject_end, incident.inject_start),
+                ).fetchone()
+                if not found or not verified_at or not run_id:
+                    raise ValueError("ground truth link requires a verified run and an overlapping incident in its namespace")
+            cursor = conn.execute(
                 """
                 INSERT INTO groundtruth.ground_truth (
                     incident_id, true_root_node, fault_class, inject_start, inject_end,
-                    topology_id, labeler, verified_at, label_notes
-                ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                    topology_id, labeler, verified_at, label_notes, run_id
+                ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 ON CONFLICT (incident_id) DO UPDATE SET
                     true_root_node = EXCLUDED.true_root_node,
                     fault_class    = EXCLUDED.fault_class,
@@ -233,14 +244,22 @@ class IncidentStore:
                     topology_id    = EXCLUDED.topology_id,
                     labeler        = EXCLUDED.labeler,
                     verified_at    = EXCLUDED.verified_at,
-                    label_notes    = EXCLUDED.label_notes
+                    label_notes    = EXCLUDED.label_notes,
+                    run_id         = EXCLUDED.run_id
+                WHERE %s::text IS NULL OR (
+                    ground_truth.run_id = EXCLUDED.run_id
+                    AND ground_truth.true_root_node = EXCLUDED.true_root_node
+                    AND ground_truth.fault_class = EXCLUDED.fault_class
+                )
                 """,
                 (
                     incident.incident_id, incident.true_root_node,
                     incident.fault_class, incident.inject_start, incident.inject_end,
-                    topology_id, labeler, verified_at, label_notes,
+                    topology_id, labeler, verified_at, label_notes, run_id, linked_namespace,
                 ),
             )
+            if cursor.rowcount == 0:
+                raise ValueError("incident already has different ground truth")
 
     # ── Stage-2 forward outbox (durable, so an outage can't drop it) ──
 

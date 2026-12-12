@@ -186,7 +186,12 @@ data:
         true_root_node TEXT        NOT NULL,
         fault_class    TEXT        NOT NULL,
         inject_start   TIMESTAMPTZ,
-        inject_end     TIMESTAMPTZ
+        inject_end     TIMESTAMPTZ,
+        topology_id    TEXT,
+        labeler        TEXT,
+        verified_at    TIMESTAMPTZ,
+        label_notes    TEXT,
+        run_id         TEXT
     );
 
     -- --------------------------------------------------------

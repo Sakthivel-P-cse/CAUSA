@@ -38,13 +38,19 @@ python -m testbed.harness.capture_baseline \
 # 3. Run a scenario end-to-end (injects → Stage-1 alerts → causa-ingest opens
 #    the incident → Stage-2 scores → ground truth is written out-of-band)
 python -m testbed.harness.run_scenario --scenario S2 --hold-seconds 300 \
-  --namespace otel-demo --write-db
+  --namespace otel-demo --out ground_truth/
 
-# 4. Build the corpus: many scenarios × sites × repeats → 100+ incidents
-for s in S0 S1 S2 S3 S4 S5; do
-  python -m testbed.harness.run_scenario --scenario $s --write-db --out ground_truth/
-done
+# 4. Review the run and its matching dashboard incident, then record the link.
+python -m testbed.harness.run_scenario --link-run ground_truth/<run-file>.json \
+  --incident-id <dashboard-incident-id> --labeler <operator-id>
+
+# 5. Export verified joins using the read-only evaluation role.
+python -m eval.live_runner --corpus-out eval/corpus/labeled-incidents.json
 ```
+
+Use one verified link per incident and leave ambiguous matches out of the
+corpus. The link checks the incident namespace and window. Files from the
+same run share a run ID even when they represent different faults.
 
 ## Ground-truth isolation (invariant)
 

@@ -42,7 +42,8 @@ Database capture rejects windows that overlap recorded incidents.
 Run clean baselines with every chaos flag disabled, execute each scenario
 multiple times across different loads and topologies, capture operator-confirmed
 ground truth with labeler, verification time and topology provenance, then
-export the joined rows and build the model artifact.
+export the joined rows using the [testbed workflow](../incident-detection/testbed/README.md)
+and build the model artifact.
 
 ```sh
 python -m eval.corpus_pipeline \
