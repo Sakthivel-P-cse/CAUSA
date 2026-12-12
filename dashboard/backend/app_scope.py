@@ -40,3 +40,11 @@ def is_app_scope_incident(item: dict[str, Any]) -> bool:
     if svc in _EXCLUDED_SERVICES:
         return False
     return True
+
+
+def app_scope_query_parameters() -> dict[str, list[str]]:
+    return {
+        "platform_layers": sorted(_PLATFORM_LAYERS),
+        "platform_prefixes": [prefix + "%" for prefix in _EXCLUDED_ALERT_PREFIXES],
+        "platform_services": sorted(_EXCLUDED_SERVICES),
+    }

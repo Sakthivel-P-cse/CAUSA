@@ -7,6 +7,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from dashboard.backend.app_scope import app_scope_query_parameters
+
 logger = logging.getLogger(__name__)
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -117,10 +119,105 @@ class DashboardStore:
                         out[str(row["incident_id"])] = row
         return out
 
-    def list_incidents_joined(self, *, summaries: bool = False, active_only: bool = False) -> list[dict[str, Any]]:
+    def list_incidents_joined(self) -> list[dict[str, Any]]:
         if self._use_pg:
-            return self._pg_list_joined(summaries=summaries, active_only=active_only)
+            return self._pg_list_joined()
         return self._file_list_joined()
+
+    def list_incident_page(
+        self, *, limit: int, offset: int = 0, sort: str = "newest",
+        q: str | None = None, service: str | None = None, failure_type: str | None = None,
+        severity: str | None = None, status: str | None = None, lifecycle: str | None = None,
+        min_confidence: float | None = None, start: datetime | None = None,
+        end: datetime | None = None, active_only: bool = False, facets: bool = False,
+    ) -> dict[str, Any]:
+        order = {
+            "confidence_desc": "COALESCE(confidence_score, 0) DESC, ",
+            "severity_desc": """CASE severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3
+                                WHEN 'warning' THEN 2 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC,
+                                COALESCE(confidence_score, 0) DESC, """,
+        }.get(sort, "") + "triggered_at DESC, id"
+        parameters = {
+            **app_scope_query_parameters(),
+            "limit": limit, "offset": offset, "q": q or None, "service": service or None,
+            "failure_type": failure_type or None, "severity": severity or None,
+            "status": status if status and status != "all" else None,
+            "lifecycle": lifecycle, "min_confidence": min_confidence,
+            "start": start, "end": end, "active_only": active_only, "facets": facets,
+        }
+        with self._connect() as conn:
+            return conn.execute(
+                f"""
+                WITH summaries AS (
+                    SELECT r.id::text AS id, r.incident_id, r.triggered_at, r.alert_name,
+                           r.alerted_service, r.root_cause_service, r.failure_type,
+                           lower(COALESCE(NULLIF(i.severity, ''), 'info')) AS severity,
+                           COALESCE(NULLIF(i.status, ''), CASE WHEN r.resolved_at IS NULL
+                               THEN 'open' ELSE 'resolved' END) AS incident_status,
+                           r.confidence_score, r.root_cause_summary, r.trace_id, r.resolved_at,
+                           true AS has_rca, i.window_start, i.window_end,
+                           COALESCE(NULLIF(r.routing,''), i.telemetry_refs->>'route') AS routing,
+                           COALESCE(i.telemetry_refs->>'runbook_url', i.telemetry_refs->>'runbook') AS runbook_url,
+                           i.telemetry_refs->>'layer' AS layer
+                    FROM rca_reports r LEFT JOIN incidents i ON r.incident_id = i.incident_id
+                    WHERE NOT %(active_only)s OR (
+                        r.resolved_at IS NULL AND COALESCE(lower(i.status), '') <> 'resolved'
+                    )
+                    UNION ALL
+                    SELECT i.incident_id, i.incident_id, i.triggered_at, i.alert_name, i.alerted_service,
+                           NULL, NULL, lower(COALESCE(NULLIF(i.severity, ''), 'info')),
+                           COALESCE(NULLIF(i.status, ''), 'open'), NULL, NULL, i.trace_id,
+                           i.resolved_at, false, i.window_start, i.window_end, NULL, NULL, NULL
+                    FROM incidents i
+                    WHERE NOT EXISTS (SELECT 1 FROM rca_reports r WHERE r.incident_id = i.incident_id)
+                      AND (NOT %(active_only)s OR (i.resolved_at IS NULL AND lower(i.status) <> 'resolved'))
+                ), filtered AS (
+                    SELECT s.*, a.acked_at, a.acked_by, a.snoozed_until,
+                           CASE WHEN s.resolved_at IS NOT NULL OR lower(s.incident_status) = 'resolved' THEN 'resolved'
+                                WHEN a.acked_at IS NULL OR a.snoozed_until <= NOW() THEN 'active'
+                                ELSE 'investigating' END AS lifecycle
+                    FROM summaries s
+                    LEFT JOIN dashboard_incident_state a ON a.incident_key = COALESCE(s.incident_id, s.id)
+                    WHERE lower(btrim(COALESCE(layer,''))) <> ALL(%(platform_layers)s)
+                      AND NOT (lower(btrim(alert_name)) LIKE ANY(%(platform_prefixes)s))
+                      AND lower(btrim(COALESCE(NULLIF(alerted_service,''), root_cause_service, '')))
+                          <> ALL(%(platform_services)s)
+                      AND (%(q)s::text IS NULL OR strpos(lower(concat_ws(' ',
+                           COALESCE(alert_name,''), COALESCE(alerted_service,''), COALESCE(root_cause_service,''),
+                           COALESCE(root_cause_summary,''), COALESCE(failure_type,''), COALESCE(incident_id,''))),
+                           lower(%(q)s)) > 0)
+                      AND (%(service)s::text IS NULL OR strpos(lower(alerted_service), lower(%(service)s)) > 0
+                           OR strpos(lower(root_cause_service), lower(%(service)s)) > 0)
+                      AND (%(failure_type)s::text IS NULL OR failure_type = %(failure_type)s)
+                      AND (%(severity)s::text IS NULL OR severity = lower(%(severity)s))
+                      AND (%(status)s::text IS NULL OR incident_status = %(status)s)
+                      AND (%(min_confidence)s::float8 IS NULL OR confidence_score >= %(min_confidence)s)
+                      AND (%(start)s::timestamptz IS NULL OR triggered_at >= %(start)s)
+                      AND (%(end)s::timestamptz IS NULL OR triggered_at <= %(end)s)
+                ), matches AS (
+                    SELECT * FROM filtered WHERE %(lifecycle)s::text IS NULL OR lifecycle = %(lifecycle)s
+                ), page AS (
+                    SELECT * FROM matches ORDER BY {order} LIMIT %(limit)s OFFSET %(offset)s
+                ), facet_counts AS (
+                    SELECT facet, value, count(*) AS total
+                    FROM filtered
+                    CROSS JOIN LATERAL (VALUES
+                        ('severity', severity), ('failure_type', COALESCE(NULLIF(failure_type,''),'Unclassified')),
+                        ('service', COALESCE(NULLIF(root_cause_service,''), NULLIF(alerted_service,''), 'unknown')),
+                        ('status', incident_status), ('lifecycle', lifecycle)
+                    ) f(facet, value)
+                    WHERE %(facets)s GROUP BY facet, value
+                ), facet_groups AS (
+                    SELECT facet, jsonb_object_agg(value, total) AS counts FROM facet_counts GROUP BY facet
+                )
+                SELECT jsonb_build_object(
+                    'items', COALESCE((SELECT jsonb_agg(to_jsonb(page) ORDER BY {order}) FROM page), '[]'),
+                    'total', (SELECT count(*) FROM matches),
+                    'facets', COALESCE((SELECT jsonb_object_agg(facet, counts) FROM facet_groups), '{{}}')
+                )
+                """,
+                parameters,
+            ).fetchone()[0]
 
     def _file_list_joined(self) -> list[dict[str, Any]]:
         incidents = {i["incident_id"]: i for i in self._file_incidents() if i.get("incident_id")}
@@ -139,26 +236,9 @@ class DashboardStore:
         items.sort(key=lambda x: x.get("triggered_at") or "", reverse=True)
         return items
 
-    def _pg_list_joined(
-        self, key: str | None = None, *, summaries: bool = False, active_only: bool = False,
-    ) -> list[dict[str, Any]]:
-        report_filters = []
-        orphan_filters = []
-        if key:
-            report_filters.append("(r.id::text = %(key)s OR r.incident_id = %(key)s)")
-            orphan_filters.append("i.incident_id = %(key)s")
-        if active_only:
-            report_filters.append("r.resolved_at IS NULL AND COALESCE(lower(i.status), '') <> 'resolved'")
-            orphan_filters.append("i.resolved_at IS NULL AND lower(i.status) <> 'resolved'")
-        report_filter = "WHERE " + " AND ".join(report_filters) if report_filters else ""
-        orphan_filter = "AND " + " AND ".join(orphan_filters) if orphan_filters else ""
-        evidence_columns = [
-            "origin_candidates", "amplifier_nodes", "blast_radius", "anomaly_scores",
-            "evidence", "timeline", "created_at", "feedback_verdict", "feedback_notes",
-            "feedback_updated_at", "first_error_span", "retry_amplification", "incident_scope",
-            "inference_evidence",
-        ]
-        evidence_projection = "" if summaries else ", " + ", ".join(f"r.{name}" for name in evidence_columns)
+    def _pg_list_joined(self, key: str | None = None) -> list[dict[str, Any]]:
+        report_filter = "WHERE r.id::text = %(key)s OR r.incident_id = %(key)s" if key else ""
+        orphan_filter = "AND i.incident_id = %(key)s" if key else ""
         params = {"key": key}
         with self._connect() as conn:
             rows = conn.execute(
@@ -166,10 +246,14 @@ class DashboardStore:
                 SELECT
                   r.id, r.triggered_at, r.alert_name, r.alerted_service,
                   r.root_cause_service, r.failure_type, r.routing, r.incident_id,
-                  r.root_cause_summary, r.confidence_score, r.trace_id, r.resolved_at,
+                  r.root_cause_summary, r.origin_candidates, r.amplifier_nodes,
+                  r.blast_radius, r.anomaly_scores, r.confidence_score, r.evidence,
+                  r.timeline, r.trace_id, r.resolved_at, r.created_at,
+                  r.feedback_verdict, r.feedback_notes, r.feedback_updated_at,
+                  r.first_error_span, r.retry_amplification, r.incident_scope,
+                  r.inference_evidence,
                   i.severity, i.status, i.window_start, i.window_end,
                   i.telemetry_refs, i.namespace, i.node
-                  {evidence_projection}
                 FROM rca_reports r
                 LEFT JOIN incidents i ON i.incident_id = r.incident_id
                 {report_filter}
@@ -180,12 +264,15 @@ class DashboardStore:
             cols = [
                 "id", "triggered_at", "alert_name", "alerted_service",
                 "root_cause_service", "failure_type", "routing", "incident_id",
-                "root_cause_summary", "confidence_score", "trace_id", "resolved_at",
+                "root_cause_summary", "origin_candidates", "amplifier_nodes",
+                "blast_radius", "anomaly_scores", "confidence_score", "evidence",
+                "timeline", "trace_id", "resolved_at", "created_at",
+                "feedback_verdict", "feedback_notes", "feedback_updated_at",
+                "first_error_span", "retry_amplification", "incident_scope",
+                "inference_evidence",
                 "severity", "status", "window_start", "window_end",
                 "telemetry_refs", "namespace", "node",
             ]
-            if not summaries:
-                cols.extend(evidence_columns)
             reports = [dict(zip(cols, row)) for row in rows]
             orphan = conn.execute(
                 f"""

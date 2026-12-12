@@ -143,7 +143,17 @@ def list_incidents(
     store: DashboardStore = Depends(get_store),
 ) -> dict[str, Any]:
     check_time_range(start, end)
-    items = store.list_incidents_joined(summaries=True)
+    if getattr(store, "_use_pg", False):
+        page = store.list_incident_page(
+            limit=limit, offset=offset, sort=sort, q=q, service=service, failure_type=failure_type,
+            severity=severity, status=status, lifecycle=lifecycle, min_confidence=min_confidence,
+            start=start, end=end, facets=True,
+        )
+        return {
+            **page,
+            "items": [{**_list_item(item, {}), "lifecycle": item["lifecycle"]} for item in page["items"]],
+        }
+    items = store.list_incidents_joined()
     filtered = [
         i
         for i in items
@@ -192,7 +202,21 @@ def list_history(
     offset: int = Query(0, ge=0),
     store: DashboardStore = Depends(get_store),
 ) -> dict[str, Any]:
-    items = store.list_incidents_joined(summaries=True)
+    if getattr(store, "_use_pg", False):
+        page = store.list_incident_page(limit=limit, offset=offset, q=q, service=service, failure_type=failure_type, status=status)
+        return {
+            "items": [
+                {
+                    **_list_item(item, {}),
+                    "lifecycle": item["lifecycle"],
+                    "window_start": item["window_start"],
+                    "window_end": item["window_end"],
+                }
+                for item in page["items"]
+            ],
+            "total": page["total"],
+        }
+    items = store.list_incidents_joined()
     filtered = [
         i
         for i in items
@@ -251,8 +275,13 @@ def history_detail(
 @router.get("/stream")
 async def stream_incidents(request: Request, store: DashboardStore = Depends(get_store)):
     def snapshot() -> tuple[int, list[dict[str, Any]]]:
+        if getattr(store, "_use_pg", False):
+            page = store.list_incident_page(limit=20, active_only=True)
+            return page["total"], [
+                {**_list_item(item, {}), "lifecycle": item["lifecycle"]} for item in page["items"]
+            ]
         items = [
-            i for i in store.list_incidents_joined(summaries=True, active_only=True)
+            i for i in store.list_incidents_joined()
             if is_app_scope_incident(i) and lifecycle_for(i) != "resolved"
         ]
         acks = get_acks([str(i.get("incident_id") or i["id"]) for i in items[:20]])

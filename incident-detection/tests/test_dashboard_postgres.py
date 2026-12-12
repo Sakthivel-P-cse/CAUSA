@@ -43,10 +43,16 @@ def test_dashboard_summary_projection_and_active_scope(monkeypatch):
             (active,),
         )
     try:
-        cases = {item["incident_id"]: item for item in store.list_incidents_joined(summaries=True, active_only=True)}
+        active_page = store.list_incident_page(limit=20, active_only=True)
+        cases = {item["incident_id"]: item for item in active_page["items"]}
         assert active in cases and resolved not in cases
-        assert cases[active]["origin_candidates"] == []
+        assert "origin_candidates" not in cases[active]
         assert store.get_report(active)["origin_candidates"] == [{"node_id": "example"}]
+        resolved_page = store.list_incident_page(limit=1, lifecycle="resolved", facets=True)
+        assert resolved_page["items"][0]["incident_id"] == resolved
+        assert resolved_page["total"] >= 1
+        assert resolved_page["facets"]["lifecycle"]["active"] >= 1
+        assert store.list_incident_page(limit=1, q="does not exist")["total"] == 0
     finally:
         with store._connect() as conn:
             conn.execute("DELETE FROM rca_reports WHERE incident_id = %s", (active,))
