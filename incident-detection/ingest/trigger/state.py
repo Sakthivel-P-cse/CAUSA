@@ -72,54 +72,48 @@ class IncidentStore:
     @contextmanager
     def claim_webhook(self):
         # Keep the row lock until processing finishes; a crashed worker releases it.
-        with self._connect() as conn:
-            row_id = None
+        error = None
+        with self._connect() as conn, conn.transaction():
+            row = conn.execute(
+                "SELECT id, payload FROM trigger_webhooks ORDER BY id "
+                "FOR UPDATE SKIP LOCKED LIMIT 1"
+            ).fetchone()
+            if not row:
+                yield None
+                return
+            row_id, payload = row
             try:
-                with conn.transaction():
-                    # Preserve firing/resolved order across concurrent worker processes.
-                    if not conn.execute(
-                        "SELECT pg_try_advisory_xact_lock(hashtext('causa.trigger_webhooks'))"
-                    ).fetchone()[0]:
-                        yield None
-                        return
-                    row = conn.execute(
-                        "SELECT id, payload FROM trigger_webhooks ORDER BY id "
-                        "FOR UPDATE SKIP LOCKED LIMIT 1"
-                    ).fetchone()
-                    if not row:
-                        yield None
-                        return
-                    row_id = row[0]
-                    payload = row[1]
-                    if isinstance(payload, (str, bytes, bytearray)):
-                        payload = json.loads(payload)
-                    yield payload
-                    conn.execute("DELETE FROM trigger_webhooks WHERE id=%s", (row_id,))
+                if isinstance(payload, (str, bytes, bytearray)):
+                    payload = json.loads(payload)
+                yield payload
             except Exception as exc:
-                if row_id is not None:
-                    self._record_webhook_failure(conn, row_id, exc)
-                raise
+                try:
+                    with conn.transaction():
+                        self._record_webhook_failure(conn, row_id, exc)
+                except Exception:
+                    logger.exception("Could not record failure for webhook %s", row_id)
+                error = exc
+            else:
+                conn.execute("DELETE FROM trigger_webhooks WHERE id=%s", (row_id,))
+        if error is not None:
+            raise error
 
     def _record_webhook_failure(self, conn, row_id: int, exc: Exception) -> None:
-        try:
-            attempts = conn.execute(
-                "UPDATE trigger_webhooks SET attempts = attempts + 1, last_error = %s "
-                "WHERE id = %s RETURNING attempts",
-                (str(exc)[:1000], row_id),
-            ).fetchone()[0]
-            if attempts < self._max_attempts:
-                return
-            with conn.transaction():
-                conn.execute(
-                    "WITH moved AS (DELETE FROM trigger_webhooks WHERE id = %s "
-                    "RETURNING id, payload, attempts, last_error, created_at) "
-                    "INSERT INTO trigger_webhooks_dead (id, payload, attempts, last_error, created_at) "
-                    "SELECT id, payload, attempts, last_error, created_at FROM moved",
-                    (row_id,),
-                )
-            logger.error("Webhook %s dead-lettered after %d attempts: %s", row_id, attempts, exc)
-        except Exception:
-            logger.exception("Could not record failure for webhook %s", row_id)
+        attempts = conn.execute(
+            "UPDATE trigger_webhooks SET attempts = attempts + 1, last_error = %s "
+            "WHERE id = %s RETURNING attempts",
+            (str(exc)[:1000], row_id),
+        ).fetchone()[0]
+        if attempts < self._max_attempts:
+            return
+        conn.execute(
+            "WITH moved AS (DELETE FROM trigger_webhooks WHERE id = %s "
+            "RETURNING id, payload, attempts, last_error, created_at) "
+            "INSERT INTO trigger_webhooks_dead (id, payload, attempts, last_error, created_at) "
+            "SELECT id, payload, attempts, last_error, created_at FROM moved",
+            (row_id,),
+        )
+        logger.error("Webhook %s dead-lettered after %d attempts: %s", row_id, attempts, exc)
 
     def backlog_stats(self, max_outbox_attempts: int = 20) -> dict[str, int]:
         with self._connect() as conn:
@@ -148,21 +142,29 @@ class IncidentStore:
         snapshot_status: str | None = None,
     ) -> None:
         """Insert (or no-op on re-fire) an open incident row."""
-        with self._connect() as conn:
+        with self._connect() as conn, conn.transaction():
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (incident_id,))
+            resolution = conn.execute(
+                "DELETE FROM pending_incident_resolutions WHERE incident_id=%s "
+                "AND recorded_at >= NOW() - interval '7 days' RETURNING resolved_at",
+                (incident_id,),
+            ).fetchone()
             conn.execute(
                 """
                 INSERT INTO incidents (
                     incident_id, alert_name, alerted_service, namespace, node,
                     severity, window_start, window_end, trace_id, telemetry_refs,
-                    status, snapshot_status
-                ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'open',%s)
+                    status, snapshot_status, resolved_at
+                ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 ON CONFLICT (incident_id) DO NOTHING
                 """,
                 (
                     incident_id, alert_name, alerted_service, namespace, node,
                     severity, window_start, window_end, trace_id,
                     json.dumps(telemetry_refs or {}),
+                    "resolved" if resolution else "open",
                     snapshot_status,
+                    resolution[0] if resolution else None,
                 ),
             )
         logger.info(
@@ -180,11 +182,10 @@ class IncidentStore:
         """
         Mark an incident resolved (from an Alertmanager send_resolved POST).
 
-        Returns False when no matching open incident was found — a resolve that
-        arrived before (or without) its open. The caller logs it rather than
-        letting the resolve vanish silently.
+        Remember unmatched resolutions only when startsAt identifies the episode.
         """
-        with self._connect() as conn:
+        with self._connect() as conn, conn.transaction():
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (incident_id,))
             cur = conn.execute(
                 "UPDATE incidents SET status='resolved', resolved_at=%s "
                 "WHERE status<>'resolved' AND (incident_id=%s OR "
@@ -193,12 +194,21 @@ class IncidentStore:
                  starts_at + timedelta(minutes=1) if starts_at else None),
             )
             matched = cur.rowcount
+            if not matched and starts_at is not None:
+                # shortcut: retain early resolutions for seven days, extend with the sender retry horizon if needed.
+                conn.execute("DELETE FROM pending_incident_resolutions WHERE recorded_at < NOW() - interval '7 days'")
+                conn.execute(
+                    """INSERT INTO pending_incident_resolutions (incident_id, resolved_at)
+                       SELECT %s, %s WHERE NOT EXISTS (SELECT 1 FROM incidents WHERE incident_id=%s)
+                       ON CONFLICT (incident_id) DO UPDATE
+                       SET resolved_at = GREATEST(pending_incident_resolutions.resolved_at, EXCLUDED.resolved_at),
+                           recorded_at = NOW()""",
+                    (incident_id, resolved_at, incident_id),
+                )
         if matched:
             logger.info("Resolved incident %s", incident_id)
             return True
-        logger.warning(
-            "Resolve for %s matched no open incident (resolve-before-open?)", incident_id
-        )
+        logger.info("Resolve for %s matched no open incident", incident_id)
         return False
 
     # ── ground truth (written by the chaos harness, NOT the engine path) ──

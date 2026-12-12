@@ -39,6 +39,40 @@ def test_poison_webhook_is_dead_lettered_and_the_queue_moves_on():
     assert store.backlog_stats()["webhooks_dead"] >= 1
 
 
+def test_early_resolution_does_not_block_other_webhooks_or_reopen_episode():
+    from datetime import datetime, timedelta, timezone
+
+    from ingest.trigger.state import IncidentStore
+
+    store = IncidentStore(DSN)
+    incident_id = f"episode-{uuid.uuid4().hex}"
+    start = datetime.now(timezone.utc)
+    end = start + timedelta(minutes=1)
+    with store._connect() as conn:
+        conn.execute("DELETE FROM trigger_webhooks")
+    store.enqueue_webhook({"open": incident_id})
+    store.enqueue_webhook({"resolve": incident_id})
+    try:
+        with store.claim_webhook() as first:
+            assert first == {"open": incident_id}
+            with store.claim_webhook() as second:
+                assert second == {"resolve": incident_id}
+                store.resolve_incident(incident_id, end, starts_at=start)
+            store.open_incident(
+                incident_id=incident_id, alert_name="test", alerted_service="checkout",
+                namespace="demo", node=None, severity="critical",
+                window_start=start, window_end=end, trace_id=None,
+            )
+        with store._connect() as conn:
+            assert conn.execute(
+                "SELECT status, resolved_at FROM incidents WHERE incident_id=%s", (incident_id,),
+            ).fetchone() == ("resolved", end)
+    finally:
+        with store._connect() as conn:
+            conn.execute("DELETE FROM incidents WHERE incident_id=%s", (incident_id,))
+            conn.execute("DELETE FROM pending_incident_resolutions WHERE incident_id=%s", (incident_id,))
+
+
 def test_failing_rca_trigger_is_abandoned_after_the_limit():
     import psycopg
 

@@ -137,6 +137,11 @@ spec:
                   ON incidents (triggered_at DESC);
               CREATE INDEX IF NOT EXISTS idx_incidents_status
                   ON incidents (status);
+              CREATE TABLE IF NOT EXISTS pending_incident_resolutions (
+                  incident_id TEXT PRIMARY KEY,
+                  resolved_at TIMESTAMPTZ NOT NULL,
+                  recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+              );
 
               CREATE TABLE IF NOT EXISTS dashboard_incident_state (
                   incident_key TEXT PRIMARY KEY,
