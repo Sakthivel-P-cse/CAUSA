@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import uuid
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -22,6 +24,7 @@ logger = logging.getLogger(__name__)
 TERMINAL = {"succeeded", "failed", "rolled_back", "rejected", "expired", "superseded"}
 APPROVABLE = {"proposed", "failed", "rolled_back"}
 REJECTABLE = {"proposed", "approved", "failed", "rolled_back"}
+_FILE_APPROVAL_LOCK = threading.Lock()
 
 
 class StaleStateError(RuntimeError):
@@ -138,7 +141,7 @@ class RemediationStore:
         self._write_event(plan_id, event_type, payload)
         notify_plan_event(plan_id, event_type, payload)
 
-    def _write_event(self, plan_id: str, event_type: str, payload: dict[str, Any] | None = None) -> None:
+    def _write_event(self, plan_id: str, event_type: str, payload: dict[str, Any] | None = None, *, connection=None) -> None:
         event = {
             "id": str(uuid.uuid4()),
             "plan_id": plan_id,
@@ -146,9 +149,9 @@ class RemediationStore:
             "payload": payload or {},
             "created_at": _iso(),
         }
-        if self._dsn:
+        if connection is not None or self._dsn:
             try:
-                with self._connect() as conn:
+                with (nullcontext(connection) if connection is not None else self._connect()) as conn:
                     conn.execute(
                         """
                         INSERT INTO remediation_events (id, plan_id, event_type, payload, created_at)
@@ -165,7 +168,7 @@ class RemediationStore:
                 return
             except Exception as exc:
                 logger.warning("event insert failed: %s", exc)
-                if not self._allow_file:
+                if connection is not None or not self._allow_file:
                     raise RuntimeError("remediation event insert failed") from exc
         rows = self._load_file()
         for row in rows:
@@ -179,7 +182,7 @@ class RemediationStore:
         plan_spec = plan.get("plan_spec") or (plan.get("details") or {}).get("plan_spec")
         if not force_new:
             existing = self.list_plans(incident_id=incident_id, status="proposed")
-            if existing:
+            if existing and existing[0].get("plan_spec") == plan_spec:
                 before = dict(existing[0])
                 row = existing[0]
                 row.update(
@@ -374,10 +377,10 @@ class RemediationStore:
                 return True
         return False
 
-    def get(self, plan_id: str) -> dict[str, Any] | None:
-        if self._dsn:
+    def get(self, plan_id: str, *, connection=None) -> dict[str, Any] | None:
+        if connection is not None or self._dsn:
             try:
-                with self._connect() as conn:
+                with (nullcontext(connection) if connection is not None else self._connect()) as conn:
                     cur = conn.execute(
                         """
                         SELECT id, incident_id, report_id, candidate_node, fault_class,
@@ -413,13 +416,67 @@ class RemediationStore:
                     return plan
             except Exception as exc:
                 logger.warning("pg get failed: %s", exc)
-                if not self._allow_file:
+                if connection is not None or not self._allow_file:
                     raise RuntimeError("remediation plan read failed") from exc
                 self._dsn = None
         for row in self._load_file():
             if row.get("id") == plan_id:
                 return row
         return None
+
+    def record_approval(
+        self, expected: dict[str, Any], actor: str, required: int, allowed: set[str],
+    ) -> tuple[dict[str, Any], int, bool]:
+        plan_id = expected["id"]
+        if self._dsn:
+            with self._connect() as conn, conn.transaction():
+                conn.execute("SELECT id FROM remediation_plans WHERE id=%s FOR UPDATE", (plan_id,)).fetchone()
+                result = self._record_approval(expected, actor, required, allowed, connection=conn)
+        else:
+            with _FILE_APPROVAL_LOCK:
+                result = self._record_approval(expected, actor, required, allowed)
+        if result[1] >= required:
+            notify_plan_event(plan_id, "approved", {"decided_by": actor, "queued_for_worker": True})
+        return result
+
+    def _record_approval(self, expected, actor, required, allowed, *, connection=None):
+        plan_id = expected["id"]
+        row = self.get(plan_id, connection=connection)
+        if (
+            row is None
+            or row["status"] != expected["status"]
+            or row.get("plan_spec") != expected.get("plan_spec")
+            or row.get("decided_at") != expected.get("decided_at")
+            or row.get("apply_result") != expected.get("apply_result")
+        ):
+            raise StaleStateError(f"plan {plan_id} changed concurrently; reload and retry")
+        voters = set()
+        for event in reversed(row.get("events") or []):
+            if event["event_type"] in {"approved", "proposed"}:
+                break
+            if event["event_type"] == "approval_vote":
+                voter = (event.get("payload") or {}).get("decided_by")
+                if voter and (not allowed or voter in allowed):
+                    voters.add(voter)
+        duplicate = actor in voters
+        if required > 1 and not duplicate:
+            self._write_event(plan_id, "approval_vote", {"decided_by": actor}, connection=connection)
+            if connection is None:
+                row = self.get(plan_id)
+        count = len(voters | {actor})
+        if count >= required:
+            row.update(status="approved", decided_by=actor, decided_at=_iso())
+            if connection is not None:
+                connection.execute(
+                    "UPDATE remediation_plans SET status='approved', decided_by=%s, decided_at=%s WHERE id=%s",
+                    (actor, row["decided_at"], plan_id),
+                )
+            elif not self._update(row, expected=expected):
+                raise StaleStateError(f"plan {plan_id} changed concurrently; reload and retry")
+            self._write_event(
+                plan_id, "approved", {"decided_by": actor, "queued_for_worker": True}, connection=connection,
+            )
+        return self.get(plan_id, connection=connection), count, duplicate
 
     def _parse_json(self, value: Any) -> Any:
         if isinstance(value, str):

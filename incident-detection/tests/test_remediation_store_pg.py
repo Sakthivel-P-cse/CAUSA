@@ -2,6 +2,7 @@ import os
 import sys
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -72,3 +73,21 @@ def test_claim_sweeps_expired_proposals(store):
     expired = store.get(row["id"])
     assert expired["status"] == "expired"
     assert "expired" in [event["event_type"] for event in expired["events"]]
+
+
+def test_concurrent_votes_advance_quorum_from_the_same_snapshot(store):
+    row = store.create_proposed({"incident_id": _incident(), "plan_spec": {"required_approvals": 2}})
+    ready = threading.Barrier(2)
+
+    def vote(actor):
+        ready.wait(timeout=5)
+        return store.record_approval(row, actor, 2, {"alice", "bob"})[1]
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert sorted(executor.map(vote, ("alice", "bob"))) == [1, 2]
+
+    approved = store.get(row["id"])
+    assert approved["status"] == "approved"
+    assert [event["event_type"] for event in approved["events"]] == [
+        "proposed", "approval_vote", "approval_vote", "approved"
+    ]

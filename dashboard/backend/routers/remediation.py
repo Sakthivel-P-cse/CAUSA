@@ -312,31 +312,26 @@ def approve(
 
     decided_by = operator_identity(request, body.decided_by)
     allowed = {name.strip() for name in os.getenv("CAUSA_APPROVERS", "").split(",") if name.strip()}
-    if allowed and decided_by not in allowed:
+    if decided_by == "auto" or (allowed and decided_by not in allowed):
         raise api_error(403, "not_an_approver", f"{decided_by} is not in CAUSA_APPROVERS")
     required = _required_approvals(row)
-    if required > 1:
-        voters = _approvers(row)
-        if decided_by in voters:
-            raise api_error(409, "already_voted", f"{decided_by} has already approved this plan")
-        rem.add_event(plan_id, "approval_vote", {"decided_by": decided_by})
-        count = len(voters | {decided_by})
-        if count < required:
-            return JSONResponse(
-                status_code=202,
-                content={
-                    "plan": row,
-                    "status": "pending_approvals",
-                    "approvals": count,
-                    "required": required,
-                    "message": f"Approval recorded; {required - count} more approval(s) needed",
-                },
-            )
     try:
-        updated = rem.set_status(plan_id, "approved", decided_by=decided_by, expected=row)
+        updated, count, duplicate = rem.record_approval(row, decided_by, required, allowed)
     except StaleStateError as exc:
         raise api_error(409, "stale_plan", str(exc)) from exc
-    rem.add_event(plan_id, "approved", {"decided_by": decided_by, "queued_for_worker": True})
+    if count < required:
+        if duplicate:
+            raise api_error(409, "already_voted", f"{decided_by} has already approved this plan")
+        return JSONResponse(
+            status_code=202,
+            content={
+                "plan": updated,
+                "status": "pending_approvals",
+                "approvals": count,
+                "required": required,
+                "message": f"Approval recorded; {required - count} more approval(s) needed",
+            },
+        )
     return {
         "plan": updated,
         "message": "Plan approved; remediation worker will claim and execute",
@@ -348,14 +343,6 @@ def _required_approvals(row: dict[str, Any]) -> int:
     spec_value = int(raw.get("required_approvals") or 1) if isinstance(raw, dict) else 1
     floor = int(os.getenv("CAUSA_MIN_APPROVALS", "1") or 1)
     return max(1, spec_value, floor)
-
-
-def _approvers(row: dict[str, Any]) -> set[str]:
-    return {
-        str((event.get("payload") or {}).get("decided_by"))
-        for event in row.get("events") or []
-        if event.get("event_type") == "approval_vote"
-    }
 
 
 @router.post("/plans/{plan_id}/reject")
