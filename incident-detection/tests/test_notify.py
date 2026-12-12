@@ -49,7 +49,7 @@ def test_status_events_are_posted_to_the_webhook(store, monkeypatch):
     url, body = sent[0]
     assert url == "http://hooks.example/notify"
     assert body["plan_id"] == "plan-1" and body["event"] == "failed"
-    assert body["detail"] == {"error": "boom"}
+    assert set(body) == {"text", "plan_id", "event"}
 
 
 def test_internal_events_and_unset_webhook_send_nothing(store, monkeypatch):

@@ -27,7 +27,7 @@ PromptMode = Literal["append", "constraints", "replace"]
 _PROMPT_MODES = frozenset({"append", "constraints", "replace"})
 _SECRET_RE = re.compile(
     r"(?i)\b(api[_-]?key|token|password|secret|authorization|bearer|private[_-]?key)"
-    r"\s*[:=]\s*['\"]?[^\s'\"#,;]{8,}"
+    r"\s*[:=]\s*['\"]?[^\s'\"#,;]+"
 )
 _BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9\-._~+/]+=*")
 _GITHUB_PAT_RE = re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b")

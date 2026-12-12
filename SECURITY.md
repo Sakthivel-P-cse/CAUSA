@@ -51,3 +51,8 @@ not include real credentials, customer telemetry or exploit a live cluster.
 External integration credentials, including NVIDIA NIM and GitHub tokens,
 remain secrets and must be rotated through their respective providers if
 compromised.
+
+When NIM is enabled, the configured provider receives redacted service and
+alert labels, selected RCA scores and operator guidance. Plan notifications
+send the plan ID and state to the configured webhook. Full investigation
+evidence remains in the dashboard.

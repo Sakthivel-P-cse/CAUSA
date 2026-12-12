@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from remediation.service import propose_for_report
+from remediation.service import build_nim_context, propose_for_report, ranked_from_report
 
 
 def _report():
@@ -47,6 +47,18 @@ def test_propose_rules_only(monkeypatch):
     }
     assert result["plan"]["details"]["source"] in ("rules", "rca", "nim")
     assert result["plan"]["details"]["nim_prompt_source"] == "nim_default"
+
+
+def test_nim_context_omits_free_text_and_redacts_labels():
+    report = _report()
+    report["alert_name"] = "Password=secret"
+    report["timeline"] = [{"message": "sensitive timeline"}]
+    report["origin_candidates"][0]["dev_vector"]["unrecognized-key"] = 1.0
+    context = build_nim_context(report, ranked_from_report(report))
+    assert "secret" not in context["alert_name"]
+    assert "timeline" not in context and "incident_id" not in context
+    assert "explanation" not in context["candidates"][0]
+    assert context["candidates"][0]["dev_vector"] == {"error_rate": 0.6}
 
 
 def test_propose_persists_operator_prompt_metadata(monkeypatch):

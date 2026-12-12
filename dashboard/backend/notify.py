@@ -14,7 +14,7 @@ NOTIFY_EVENTS = frozenset(
 )
 
 
-def notify_plan_event(plan_id: str, event_type: str, payload: dict[str, Any] | None) -> None:
+def notify_plan_event(plan_id: str, event_type: str) -> None:
     url = os.getenv("CAUSA_NOTIFY_WEBHOOK_URL", "").strip()
     if not url or event_type not in NOTIFY_EVENTS:
         return
@@ -22,7 +22,6 @@ def notify_plan_event(plan_id: str, event_type: str, payload: dict[str, Any] | N
         "text": f"Causa remediation plan {plan_id}: {event_type}",
         "plan_id": plan_id,
         "event": event_type,
-        "detail": payload or {},
     }
     threading.Thread(target=_post, args=(url, body), daemon=True).start()
 

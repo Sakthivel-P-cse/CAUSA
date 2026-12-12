@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any
 
 from classify.classifier import FaultClassifier
 from contracts import (
+    METRICS,
     FaultClass,
     NodeKind,
     RankedResult,
@@ -117,27 +119,25 @@ def _parse_optional_fc(value: Any) -> FaultClass | None:
 
 def build_nim_context(report: dict[str, Any], ranked: RankedResult) -> dict[str, Any]:
     return {
-        "incident_id": report.get("incident_id") or report.get("id"),
-        "alert_name": report.get("alert_name"),
-        "alerted_service": report.get("alerted_service"),
-        "root_cause_service": report.get("root_cause_service"),
-        "root_cause_summary": report.get("root_cause_summary"),
-        "failure_type": report.get("failure_type"),
-        "confidence_score": report.get("confidence_score"),
+        **{
+            key: sanitize_operator_prompt(report.get(key), max_chars=128)
+            for key in ("alert_name", "alerted_service", "root_cause_service")
+        },
+        "failure_type": _parse_optional_fc(report.get("failure_type")),
         "candidates": [
             {
-                "node_id": c.node_id,
+                "node_id": sanitize_operator_prompt(c.node_id, max_chars=128),
                 "role": c.role.value,
                 "node_kind": c.node_kind.value,
                 "score": c.score,
                 "confidence": c.confidence,
-                "explanation": (c.explanation or "")[:400],
-                "dev_vector": c.dev_vector,
+                "dev_vector": {
+                    metric: value for metric, value in c.dev_vector.items()
+                    if metric in METRICS and isinstance(value, (float, int)) and math.isfinite(value)
+                },
             }
             for c in ranked.candidates[:5]
         ],
-        "timeline": (report.get("timeline") or [])[:8],
-        "blast_radius": report.get("blast_radius") or [],
     }
 
 

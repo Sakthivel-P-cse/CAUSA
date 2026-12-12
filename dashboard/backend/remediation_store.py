@@ -139,7 +139,7 @@ class RemediationStore:
 
     def add_event(self, plan_id: str, event_type: str, payload: dict[str, Any] | None = None) -> None:
         self._write_event(plan_id, event_type, payload)
-        notify_plan_event(plan_id, event_type, payload)
+        notify_plan_event(plan_id, event_type)
 
     def _write_event(self, plan_id: str, event_type: str, payload: dict[str, Any] | None = None, *, connection=None) -> None:
         event = {
@@ -436,7 +436,7 @@ class RemediationStore:
             with _FILE_APPROVAL_LOCK:
                 result = self._record_approval(expected, actor, required, allowed)
         if result[1] >= required:
-            notify_plan_event(plan_id, "approved", {"decided_by": actor, "queued_for_worker": True})
+            notify_plan_event(plan_id, "approved")
         return result
 
     def _record_approval(self, expected, actor, required, allowed, *, connection=None):
