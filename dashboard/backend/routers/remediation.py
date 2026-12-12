@@ -339,10 +339,11 @@ def approve(
 
 
 def _required_approvals(row: dict[str, Any]) -> int:
+    from remediation.policy import required_approvals
+
     raw = row.get("plan_spec") or (row.get("details") or {}).get("plan_spec") or {}
     spec_value = int(raw.get("required_approvals") or 1) if isinstance(raw, dict) else 1
-    floor = int(os.getenv("CAUSA_MIN_APPROVALS", "1") or 1)
-    return max(1, spec_value, floor)
+    return required_approvals(spec_value)
 
 
 @router.post("/plans/{plan_id}/reject")

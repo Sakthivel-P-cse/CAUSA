@@ -34,6 +34,10 @@ def auto_remediate_from_report(report: dict[str, Any]) -> dict[str, Any] | None:
     result = propose_for_report(report)
     if not result.get("ok") or not result.get("plan"):
         return {"skipped": True, "reason": result.get("error") or "propose_failed"}
+    plan = result["plan"]
+    raw_spec = plan.get("plan_spec") or (plan.get("details") or {}).get("plan_spec")
+    if isinstance(raw_spec, dict):
+        raw_spec.setdefault("evidence", {})["scoring_artifact_sha256"] = report.get("scoring_artifact_sha256")
 
     store = RemediationStore()
     existing = store.list_plans(incident_id=incident_id, limit=5)

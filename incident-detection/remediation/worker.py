@@ -39,7 +39,7 @@ def execute_plan(
     worker_id: str | None = None,
 ) -> dict[str, Any]:
     from remediation.plan_schema import TypedPlanSpec
-    from remediation.policy import check_plan_executable
+    from remediation.policy import PolicyDecision, _truthy, check_plan_executable
     from remediation.slo import evaluate_gates, snapshot_service
 
     plan_id = str(plan_row.get("id") or "")
@@ -73,7 +73,14 @@ def execute_plan(
         set_status("failed", result)
         return result
 
-    policy = check_plan_executable(spec)
+    if plan_row.get("decided_by") == "auto":
+        policy = (
+            check_plan_executable(spec, for_auto=True)
+            if _truthy("CAUSA_REMEDIATION_AUTO_APPLY")
+            else PolicyDecision(False, "automatic execution is disabled on this worker", "auto_disabled")
+        )
+    else:
+        policy = check_plan_executable(spec)
     store.add_event(plan_id, "policy_check", policy.to_dict())
     if not policy.allowed:
         status = "expired" if policy.code == "expired" else "failed"

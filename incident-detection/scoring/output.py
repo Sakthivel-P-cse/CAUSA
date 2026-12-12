@@ -153,7 +153,9 @@ def resolve_origins(candidates: list[RootCauseCandidate]) -> None:
         candidate.flags["demoted_secondary_origin"] = True
 
 
-def stamp_confidence(candidates: list[RootCauseCandidate]) -> None:
+def stamp_confidence(
+    candidates: list[RootCauseCandidate], *, mapping: list[tuple[float, float]] | None = None,
+) -> None:
     """Margin confidence from spec §5, optionally isotonic-mapped from fit artifact.
 
     Top: ``S(top) * (S(top) - S(second)) / (S(top) + ε)``, exactly per spec.
@@ -173,7 +175,8 @@ def stamp_confidence(candidates: list[RootCauseCandidate]) -> None:
 
     Callers MUST pass ``candidates`` already sorted by descending score.
     """
-    mapping = load_calibration_map()
+    if mapping is None:
+        mapping = load_calibration_map()
     n = len(candidates)
     ceiling = float("inf")
     for i, c in enumerate(candidates):

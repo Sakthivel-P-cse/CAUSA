@@ -6,7 +6,7 @@ from contracts import FaultClass
 from ingest.clients.loki_client import LokiClient
 from ingest.clients.prometheus_client import PrometheusClient
 from remediation.plan_schema import TypedPlanSpec
-from scoring.fitted_weights import _parse_calibration_mapping
+from scoring.fitted_weights import artifact_calibration
 
 
 def test_historical_instant_queries_use_window_end():
@@ -50,9 +50,9 @@ def test_confusion_matrix_subset_serializes():
 
 
 def test_calibration_rejects_out_of_range_and_decreasing():
-    assert _parse_calibration_mapping({'calibration': {'mapping': [[i / 10, 1.4] for i in range(9)] + [[.9, -.5]]}}) is None
-    assert _parse_calibration_mapping({'calibration': {'mapping': [[i / 10, (9-i) / 10] for i in range(10)]}}) is None
-    assert _parse_calibration_mapping({'calibration': {'mapping': [[i / 10, i / 10] for i in range(10)]}}) is not None
+    assert artifact_calibration({'calibration': {'mapping': [[i / 10, 1.4] for i in range(9)] + [[.9, -.5]]}}) is None
+    assert artifact_calibration({'calibration': {'mapping': [[i / 10, (9-i) / 10] for i in range(10)]}}) is None
+    assert artifact_calibration({'calibration': {'mapping': [[i / 10, i / 10] for i in range(10)]}}) is not None
 
 
 def test_invalid_expiry_is_expired():

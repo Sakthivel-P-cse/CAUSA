@@ -18,10 +18,11 @@ from typing import Any, Iterable, Sequence
 
 from contracts import RankedResult, RootCauseCandidate, Weights
 from eval.calibration import evaluate_calibration, fit_calibration
-from eval.fit_from_live import _rerank, fit_from_rows
+from eval.fit_from_live import fit_from_rows
 from eval.metrics import compute_metrics
+from scoring.fitted_weights import artifact_calibration, artifact_weights
 
-SPLIT_VERSION = "rca-stratified-v1"
+SPLIT_VERSION = "rca-run-grouped-v2"
 
 
 def _canonical(rows: Sequence[dict[str, Any]]) -> bytes:
@@ -68,10 +69,11 @@ def validate_rows(rows: Sequence[dict[str, Any]]) -> list[str]:
         for field in ("true_root_node", "fault_class", "alert_name", "topology_id"):
             if not row.get(field):
                 errors.append(f"{incident_id or index}: missing {field}")
-        if not isinstance(row.get("origin_candidates"), list) or not row[
-            "origin_candidates"
-        ]:
+        candidates = row.get("origin_candidates")
+        if not isinstance(candidates, list) or not candidates:
             errors.append(f"{incident_id or index}: missing origin_candidates")
+        elif _ranked(row, Weights()) is None:
+            errors.append(f"{incident_id or index}: unusable ranking evidence")
         if not row.get("labeler") or not row.get("verified_at"):
             errors.append(
                 f"{incident_id or index}: label provenance requires labeler and verified_at"
@@ -90,32 +92,25 @@ def split_rows(
         raise ValueError("train and calibration ratios must be positive")
     if train_ratio + calibration_ratio >= 1:
         raise ValueError("a non-empty holdout ratio is required")
-    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    runs: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
-        grouped[_stratum(row)].append(row)
+        runs[_run_key(row)].append(row)
     result = {"train": [], "calibration": [], "holdout": []}
-    for key, group in sorted(grouped.items()):
-        runs: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for row in group:
-            runs[_run_key(row)].append(row)
-        ordered_runs = sorted(
-            runs.items(),
-            key=lambda item: hashlib.sha256(f"{seed}:{key}:{item[0]}".encode()).hexdigest(),
-        )
-        n = len(group)
-        n_train = math.floor(n * train_ratio)
-        n_cal = math.floor(n * calibration_ratio)
-        offset = 0
-        for _, members in ordered_runs:
-            midpoint = offset + len(members) / 2
-            offset += len(members)
-            if midpoint < n_train:
-                bucket = "train"
-            elif midpoint < n_train + n_cal:
-                bucket = "calibration"
-            else:
-                bucket = "holdout"
-            result[bucket].extend(sorted(members, key=lambda row: str(row["incident_id"])))
+    ordered_runs = sorted(runs, key=lambda key: (hashlib.sha256(f"{seed}:{key}".encode()).hexdigest(), key))
+    n_train = math.floor(len(rows) * train_ratio)
+    n_cal = math.floor(len(rows) * calibration_ratio)
+    offset = 0
+    for key in ordered_runs:
+        members = runs[key]
+        midpoint = offset + len(members) / 2
+        offset += len(members)
+        if midpoint < n_train:
+            bucket = "train"
+        elif midpoint < n_train + n_cal:
+            bucket = "calibration"
+        else:
+            bucket = "holdout"
+        result[bucket].extend(sorted(members, key=lambda row: str(row["incident_id"])))
     return result
 
 
@@ -130,7 +125,9 @@ def coverage_audit(
     )
     for split, rows in splits.items():
         for row in rows:
-            counts[_stratum(row)][split] += 1
+            stratum = counts[_stratum(row)]
+            if _ranked(row, Weights()) is not None:
+                stratum[split] += 1
     failures: list[str] = []
     for key, value in sorted(counts.items()):
         if value["calibration"] < min_calibration_per_stratum:
@@ -150,18 +147,25 @@ def _ranked(
     weights: Weights,
 ) -> tuple[RankedResult, str] | None:
     true_root = str(row.get("true_root_node") or "")
-    raw = row.get("origin_candidates") or []
+    raw = row.get("origin_candidates")
+    if not true_root or not isinstance(raw, list):
+        return None
     by_id = {
         str(candidate.get("node_id")): candidate
         for candidate in raw
         if isinstance(candidate, dict) and candidate.get("node_id")
     }
     parsed: list[RootCauseCandidate] = []
-    for node_id in _rerank(list(by_id.values()), weights):
+    if len(by_id) != len(raw):
+        return None
+    for node_id, candidate_data in by_id.items():
         try:
-            candidate = RootCauseCandidate.from_dict(by_id[node_id])
-        except (KeyError, TypeError, ValueError):
-            continue
+            raw_signals = candidate_data["signals"]
+            if not all(math.isfinite(float(raw_signals[key])) for key in ("T", "D", "P")):
+                return None
+            candidate = RootCauseCandidate.from_dict(candidate_data)
+        except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+            return None
         signals = candidate.signals
         candidate.score = (
             weights.w_T * signals.T
@@ -169,8 +173,9 @@ def _ranked(
             + weights.w_P * signals.P
         )
         parsed.append(candidate)
-    if not true_root or not parsed:
+    if not parsed:
         return None
+    parsed.sort(key=lambda candidate: (-candidate.score, candidate.node_id))
     return (
         RankedResult(candidates=parsed, incident_id=str(row["incident_id"])),
         true_root,
@@ -184,7 +189,7 @@ def build_release(
     min_holdout_per_stratum: int = 10,
 ) -> dict[str, Any]:
     errors = validate_rows(rows)
-    splits = split_rows(rows)
+    splits = split_rows([row for row in rows if row.get("incident_id")])
     audit = coverage_audit(
         splits,
         min_calibration_per_stratum=min_calibration_per_stratum,
@@ -192,7 +197,7 @@ def build_release(
     )
     if errors or not audit["passed"]:
         return {
-            "release_ready": False,
+            "artifact_ready": False,
             "dataset_sha256": dataset_sha256(rows),
             "n": len(rows),
             "validation_errors": errors,
@@ -224,18 +229,11 @@ def build_release(
     )
     calibration_dict = calibration.to_dict()
     calibration_dict["n"] = len(calibration_cases)
-    calibrated_values = [
-        float(item["calibrated"]) for item in calibration_dict["mapping"]
-    ]
-    calibration_usable = (
-        len(calibrated_values) >= 2
-        and max(calibrated_values) - min(calibrated_values) > 1e-6
-    )
     blockers: list[str] = []
-    if not calibration_usable:
-        blockers.append("calibration mapping is constant or has fewer than two support points")
-    if not calibration_cases:
-        blockers.append("no calibration cases")
+    if artifact_calibration({"calibration": calibration_dict}) is None:
+        blockers.append("calibration mapping does not meet the runtime scoring contract")
+    if artifact_weights(fitted) is None:
+        blockers.append("fitted weights do not meet the runtime scoring contract")
     holdout_top1 = float(ranking.to_dict().get("top1") or 0.0)
     min_top1 = float(os.getenv("CAUSA_RELEASE_MIN_TOP1", "0"))
     if holdout_top1 < min_top1:
@@ -244,7 +242,8 @@ def build_release(
     if holdout_calibration.ece > max_ece:
         blockers.append(f"holdout ECE {holdout_calibration.ece:.3f} exceeds CAUSA_RELEASE_MAX_ECE={max_ece}")
     return {
-        "release_ready": not blockers,
+        "artifact_ready": not blockers,
+        "production_readiness": "requires separate operational and holdout evidence",
         "release_blockers": blockers,
         "split_version": SPLIT_VERSION,
         "dataset_sha256": dataset_sha256(rows),
@@ -296,8 +295,8 @@ def main(argv: Iterable[str] | None = None) -> int:
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(release, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"release_ready": release["release_ready"], "n": len(rows)}))
-    return 0 if release["release_ready"] else 2
+    print(json.dumps({"artifact_ready": release["artifact_ready"], "n": len(rows)}))
+    return 0 if release["artifact_ready"] else 2
 
 
 if __name__ == "__main__":

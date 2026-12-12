@@ -108,6 +108,10 @@ def test_uncalibrated_auto_override_is_strictly_local_and_allowlisted(monkeypatc
     )
     assert check_plan_executable(spec, for_auto=True).allowed
 
+    monkeypatch.setenv("CAUSA_MIN_APPROVALS", "2")
+    assert check_plan_executable(spec, for_auto=True).code == "needs_approvals"
+    monkeypatch.delenv("CAUSA_MIN_APPROVALS")
+
     monkeypatch.setenv("CAUSA_ENVIRONMENT", "production")
     load_profile.cache_clear()
     denied = check_plan_executable(spec, for_auto=True)

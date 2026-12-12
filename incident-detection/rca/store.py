@@ -400,6 +400,7 @@ class RCAStore:
             ),
             "root_cause_summary": summary,
             "confidence_score": top.confidence if top else 0.0,
+            "scoring_artifact_sha256": result.scoring_artifact_sha256,
             "origin_candidates": origin_candidates,
             "timeline": timeline,
             "blast_radius": blast_radius,

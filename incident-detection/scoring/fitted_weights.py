@@ -8,6 +8,7 @@ silently collapses to e.g. w_P=1.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -53,7 +54,7 @@ def _parse_weights(bw: dict) -> Weights | None:
         w_T = float(bw["w_T"])
         w_D = float(bw["w_D"])
         w_P = float(bw["w_P"])
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, OverflowError, TypeError, ValueError):
         return None
     vals = (w_T, w_D, w_P)
     if not all(math.isfinite(v) and v > 0.0 for v in vals):
@@ -67,27 +68,26 @@ def _parse_weights(bw: dict) -> Weights | None:
     return Weights(w_T=w_T, w_D=w_D, w_P=w_P)
 
 
+def artifact_weights(raw: dict) -> Weights | None:
+    return _parse_weights(raw.get("best_weights") or raw.get("recommended_weights") or {})
+
+
 def load_fitted_weights(path: Path | None = None) -> Weights:
     p = _artifact_path(path)
     raw = _read_artifact(p)
     if raw is None:
         return _DEFAULT
-    bw = raw.get("best_weights") or raw.get("recommended_weights") or {}
-    if not isinstance(bw, dict):
-        logger.warning("fitted weights missing in %s; using equal thirds", p)
-        return _DEFAULT
-    parsed = _parse_weights(bw)
+    parsed = artifact_weights(raw)
     if parsed is None:
         logger.warning(
-            "rejecting degenerate fitted weights from %s (%s); using equal thirds",
+            "rejecting degenerate fitted weights from %s; using equal thirds",
             p,
-            bw,
         )
         return _DEFAULT
     return parsed
 
 
-def _parse_calibration_mapping(raw: dict) -> list[tuple[float, float]] | None:
+def artifact_calibration(raw: dict) -> list[tuple[float, float]] | None:
     cal = raw.get("calibration")
     if not isinstance(cal, dict):
         return None
@@ -103,7 +103,7 @@ def _parse_calibration_mapping(raw: dict) -> list[tuple[float, float]] | None:
                 x, y = float(item["raw"]), float(item["calibrated"])
             else:
                 return None
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, OverflowError, TypeError, ValueError):
             return None
         if not (math.isfinite(x) and math.isfinite(y)):
             return None
@@ -125,10 +125,21 @@ def load_calibration_map(path: Path | None = None) -> list[tuple[float, float]] 
     raw = _read_artifact(p)
     if raw is None:
         return None
-    mapping = _parse_calibration_mapping(raw)
-    if mapping is None:
-        return None
-    return mapping
+    return artifact_calibration(raw)
+
+
+def artifact_sha256(raw: dict) -> str:
+    text = json.dumps(raw, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def load_scoring_artifact() -> tuple[dict[str, float], list[tuple[float, float]], str | None]:
+    raw = _read_artifact(_artifact_path()) or {}
+    weights = artifact_weights(raw)
+    mapping = artifact_calibration(raw)
+    digest = artifact_sha256(raw) if weights and mapping else None
+    weights = weights or _DEFAULT
+    return {"T": weights.w_T, "D": weights.w_D, "P": weights.w_P}, mapping if digest else [], digest
 
 
 def apply_calibration_map(raw: float, mapping: list[tuple[float, float]]) -> float:

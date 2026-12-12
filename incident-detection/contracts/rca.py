@@ -125,6 +125,7 @@ class RankedResult:
     incident_id: str = ""
     abstain_reason: str | None = None
     fault_class: Any = None
+    scoring_artifact_sha256: str | None = None
 
     @property
     def abstained(self) -> bool:
@@ -149,6 +150,7 @@ class RankedResult:
             "abstain_reason": self.abstain_reason,
             "fault_class": fc,
             "abstained": self.abstained,
+            "scoring_artifact_sha256": self.scoring_artifact_sha256,
         }
 
     @classmethod
@@ -187,6 +189,7 @@ class RankedResult:
             incident_id=str(d.get("incident_id") or ""),
             fault_class=fault_class,
             abstain_reason=abstain,
+            scoring_artifact_sha256=d.get("scoring_artifact_sha256"),
         )
 
 

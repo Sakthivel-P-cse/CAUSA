@@ -14,8 +14,12 @@ Causa must remain proposal-only until all gates below are satisfied.
 - Baseline, dataset, weights, calibration and code commit are versioned as one
   release unit.
 
-The runtime rejects automatic execution when a non-constant calibration map
-with the required sample count is absent.
+The runtime ties an automatic plan to the artifact that scored its report.
+Automatic execution requires matching artifacts and a valid map on Stage-2 and
+the worker, `CAUSA_REMEDIATION_AUTO_APPLY=1` on both, and an effective
+`CAUSA_MIN_APPROVALS` of one. Use the same approval and action policy settings
+for Stage-2, the dashboard and the worker. The controlled `local-kind` demo
+has its own explicit uncalibrated configuration.
 
 ## Operational gates
 
@@ -41,9 +45,13 @@ python -m eval.corpus_pipeline \
   --out eval/artifacts/fit_result.json
 ```
 
-The command refuses to emit a release-ready artifact unless every
-fault/alert/topology stratum has at least 30 calibration examples and 10
-holdout examples. Never hand-edit fitted weights or calibration mappings.
+The command marks a model artifact `artifact_ready` only when every
+fault/alert/topology stratum meets the configured usable-case thresholds
+and the fitted weights and calibration pass the runtime validators.
+The defaults are 30 calibration and 10 holdout examples per stratum.
+This marker covers model artifact checks. The operational and holdout
+evidence listed above still governs production deployment.
+Never hand-edit fitted weights or calibration mappings.
 
 Run the Postgres concurrency drill with
 `scripts/drill-remediation-leases.sh`. It uses two database sessions to verify

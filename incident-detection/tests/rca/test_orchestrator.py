@@ -178,7 +178,7 @@ def test_orchestrator_preserves_one_origin_per_cluster(monkeypatch):
         ),
     )
     monkeypatch.setattr(orchestrator_module, "derive_fault_class", lambda *args: None)
-    monkeypatch.setattr(orchestrator_module, "stamp_confidence", lambda candidates: None)
+    monkeypatch.setattr(orchestrator_module, "stamp_confidence", lambda candidates, **kwargs: None)
 
     result = RCAOrchestrator(store, reader_factory=lambda: reader).process(state.incident_id)
 

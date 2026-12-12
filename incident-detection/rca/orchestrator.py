@@ -13,6 +13,7 @@ from graphs import build_incident_subgraph, build_influence_graph
 from ingest.reader import TelemetryReader
 from isolation import isolate
 from scoring.fault_class import derive_fault_class
+from scoring.fitted_weights import load_scoring_artifact
 from scoring.output import stamp_confidence
 
 from .adapter import adapt_incident
@@ -169,12 +170,14 @@ class RCAOrchestrator:
             )
         else:
             influence = build_influence_graph(subgraph)
+            weights, mapping, artifact_digest = load_scoring_artifact()
             isolated = isolate(
                 subgraph,
                 ig=influence,
                 anomaly=kernel_input.anomaly,
                 theta_low=self.thresholds.theta_low,
                 alerted_service=state.alerted_service,
+                weights=weights,
             )
             if isolated.abstain_reason:
                 result = RankedResult(
@@ -189,7 +192,7 @@ class RCAOrchestrator:
                     for candidate in ranked.candidates
                 ]
                 candidates.sort(key=lambda candidate: (-candidate.score, candidate.node_id))
-                stamp_confidence(candidates)
+                stamp_confidence(candidates, mapping=mapping)
                 fault_class = None
                 if candidates:
                     top_id = candidates[0].node_id
@@ -203,6 +206,7 @@ class RCAOrchestrator:
                     candidates=candidates,
                     incident_id=incident_id,
                     fault_class=fault_class,
+                    scoring_artifact_sha256=artifact_digest,
                 )
 
         self.store.insert_report(

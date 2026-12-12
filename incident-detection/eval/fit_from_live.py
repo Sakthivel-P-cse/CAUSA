@@ -70,7 +70,7 @@ def _weight_grid(steps: Sequence[float] = (0.0, 0.25, 0.5, 0.75, 1.0)) -> list[W
     out: list[Weights] = []
     seen: set[tuple[float, float, float]] = set()
     for wt, wd, wp in product(steps, repeat=3):
-        if wt + wd + wp <= 0:
+        if min(wt, wd, wp) <= 0:
             continue
         s = wt + wd + wp
         key = (round(wt / s, 4), round(wd / s, 4), round(wp / s, 4))

@@ -23,6 +23,10 @@ def allowed_namespaces() -> set[str]:
     return set(runtime_profile.allowed_namespaces())
 
 
+def required_approvals(plan_minimum: int = 1) -> int:
+    return max(1, plan_minimum, int(os.getenv("CAUSA_MIN_APPROVALS", "1") or 1))
+
+
 @dataclass
 class PolicyDecision:
     allowed: bool
@@ -51,7 +55,7 @@ def check_plan_executable(spec: TypedPlanSpec, *, min_confidence: float | None =
         return ks
     if spec.is_expired():
         return PolicyDecision(False, f"plan expired at {spec.expires_at}", "expired")
-    if for_auto and spec.required_approvals > 1:
+    if for_auto and required_approvals(spec.required_approvals) > 1:
         return PolicyDecision(False, "plan requires human approvals", "needs_approvals")
     if spec.target.namespace not in allowed_namespaces():
         return PolicyDecision(False, f"namespace {spec.target.namespace} not allowed", "namespace_denied")
@@ -83,7 +87,10 @@ def check_plan_executable(spec: TypedPlanSpec, *, min_confidence: float | None =
             and spec.target.namespace == "otel-demo"
             and spec.action in {"config_patch", "scale_up"}
         )
-        if not automation_calibrated() and not local_demo_override:
+        digest = spec.evidence.get("scoring_artifact_sha256")
+        if not local_demo_override and (
+            not digest or not automation_calibrated(expected_sha256=digest)
+        ):
             return PolicyDecision(
                 False,
                 "automatic remediation requires a validated calibration artifact",

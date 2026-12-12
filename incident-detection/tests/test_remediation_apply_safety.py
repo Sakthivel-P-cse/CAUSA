@@ -179,6 +179,15 @@ def test_unknown_preflight_stops_fresh_required_plan(monkeypatch):
     assert not out['attempted'];dispatch.assert_not_called()
 
 
+def test_worker_refuses_queued_automatic_approval_when_disabled(monkeypatch):
+    monkeypatch.delenv("CAUSA_REMEDIATION_AUTO_APPLY", raising=False)
+    dispatch = Mock()
+    monkeypatch.setattr(worker, "_dispatch_execute", dispatch)
+    out = worker.execute_plan({"id": "p", "plan_spec": spec().to_dict(), "decided_by": "auto"}, Mock())
+    assert out["policy"]["code"] == "auto_disabled"
+    dispatch.assert_not_called()
+
+
 def test_observe_waits_for_entire_post_action_window(monkeypatch):
     monkeypatch.setenv('REMEDIATION_OBSERVE_SLEEP_S','15')
     sleep=Mock();monkeypatch.setattr(worker.time,'sleep',sleep)

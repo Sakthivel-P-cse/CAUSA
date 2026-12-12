@@ -110,13 +110,14 @@ def test_calibration_gate_requires_real_sample_count(tmp_path):
     artifact.write_text(
         json.dumps(
             {
-                "release_ready": True,
-                "split_version": "rca-stratified-v1",
+                "artifact_ready": True,
+                "split_version": "rca-run-grouped-v2",
                 "dataset_sha256": "a" * 64,
                 "n": 30,
+                "best_weights": {"w_T": 0.4, "w_D": 0.3, "w_P": 0.3},
                 "calibration": {
                     "n": 30,
-                    "mapping": [[0.0, 0.1], [1.0, 0.9]],
+                    "mapping": [[i / 10, i / 10] for i in range(10)],
                 },
                 "holdout": {"ranking": {"n": 10}},
             }
@@ -125,6 +126,10 @@ def test_calibration_gate_requires_real_sample_count(tmp_path):
     )
     assert automation_calibrated(artifact)
     raw = json.loads(artifact.read_text(encoding="utf-8"))
+    from scoring.fitted_weights import artifact_sha256
+
+    assert automation_calibrated(artifact, expected_sha256=artifact_sha256(raw))
+    assert not automation_calibrated(artifact, expected_sha256="b" * 64)
     raw["calibration"]["n"] = 3
     artifact.write_text(json.dumps(raw), encoding="utf-8")
     assert not automation_calibrated(artifact)
