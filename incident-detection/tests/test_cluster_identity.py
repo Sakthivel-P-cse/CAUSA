@@ -9,20 +9,20 @@ def _row(cluster):
     }}
 
 
-def test_configured_identity_is_used_without_a_kubeconfig(monkeypatch):
+def test_configured_identity_is_used_with_the_in_cluster_service_account(monkeypatch):
     for key in ("CONTEXT", "KUBECTL_CONTEXT"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("CAUSA_CLUSTER_NAME", "prod-east")
-    monkeypatch.setattr(k8s, "_kubectl", lambda *a, **k: (1, "", "no kubeconfig"))
+    monkeypatch.setattr(k8s, "_in_cluster", lambda: True)
 
     assert k8s._plan_spec(_row("prod-east")) is not None
     assert k8s._plan_spec(_row("staging")) is None
 
 
-def test_unconfigured_identity_falls_back_to_current_context(monkeypatch):
+def test_unconfigured_identity_requires_an_explicit_context(monkeypatch):
     for key in ("CAUSA_CLUSTER_NAME", "CONTEXT", "KUBECTL_CONTEXT"):
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setattr(k8s, "_kubectl", lambda *a, **k: (0, "kind-dev\n", ""))
-
+    monkeypatch.setattr(k8s, "_in_cluster", lambda: False)
+    assert k8s._plan_spec(_row("kind-dev")) is None
+    monkeypatch.setenv("KUBECTL_CONTEXT", "kind-dev")
     assert k8s._plan_spec(_row("kind-dev")) is not None
-    assert k8s._plan_spec(_row("kind-gcp-demo-test")) is None

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from scoring.fitted_weights import (
+from runtime.scoring_artifact import (
     _artifact_path, _read_artifact, artifact_calibration, artifact_sha256, artifact_weights,
 )
 

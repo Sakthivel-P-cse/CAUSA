@@ -18,6 +18,7 @@ from dashboard.backend.remediation_store import (
     REJECTABLE,
     RemediationStore,
     StaleStateError,
+    approval_voters,
     reapproval_blocked,
 )
 
@@ -134,7 +135,7 @@ def audit_export(plan_id: str, rem: RemediationStore = Depends(get_rem_store)) -
         "created_at": row.get("created_at"),
         "decided_at": row.get("decided_at"),
         "decided_by": row.get("decided_by"),
-        "approvers": sorted(_approvers(row)),
+        "approvers": sorted(approval_voters(events)),
         "apply_result": row.get("apply_result"),
         "events": [
             {

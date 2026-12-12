@@ -38,6 +38,15 @@ def reapproval_blocked(row: dict[str, Any]) -> bool:
     return not (isinstance(result, dict) and result.get("attempted") is False)
 
 
+def approval_voters(events: list[dict[str, Any]]) -> set[str]:
+    return {
+        voter for event in events
+        if event.get("event_type") == "approval_vote"
+        and isinstance(voter := (event.get("payload") or {}).get("decided_by"), str)
+        and voter
+    }
+
+
 def _parse_ts(value: Any) -> datetime | None:
     if not value:
         return None
@@ -182,7 +191,7 @@ class RemediationStore:
         plan_spec = plan.get("plan_spec") or (plan.get("details") or {}).get("plan_spec")
         if not force_new:
             existing = self.list_plans(incident_id=incident_id, status="proposed")
-            if existing and existing[0].get("plan_spec") == plan_spec:
+            if existing:
                 before = dict(existing[0])
                 row = existing[0]
                 row.update(
@@ -201,9 +210,17 @@ class RemediationStore:
                         "risk_tier": plan.get("risk_tier"),
                     }
                 )
-                if not self._update(row, expected=before):
-                    return self.get(row["id"]) or before
-                self.add_event(row["id"], "proposed", {"refreshed": True})
+                change = {"refreshed": True, "spec_changed": before.get("plan_spec") != plan_spec}
+                with (self._connect() if self._dsn else nullcontext()) as conn:
+                    with (conn.transaction() if conn is not None else _FILE_APPROVAL_LOCK):
+                        if conn is None:
+                            current = self.get(row["id"])
+                            if current is not None:
+                                row["events"] = current.get("events", [])
+                        if not self._update(row, expected=before, connection=conn):
+                            return self.get(row["id"], connection=conn) or before
+                        self._write_event(row["id"], "proposed", change, connection=conn)
+                notify_plan_event(row["id"], "proposed")
                 return row
 
         return self.create_proposed(plan)
@@ -314,16 +331,16 @@ class RemediationStore:
         self.add_event(row["id"], "proposed", proposed_event)
         return row
 
-    def _update(self, row: dict[str, Any], *, expected: dict[str, Any] | None = None) -> bool:
+    def _update(self, row: dict[str, Any], *, expected: dict[str, Any] | None = None, connection=None) -> bool:
         guard_sql = ""
         guard_params: tuple[Any, ...] = ()
         if expected is not None:
             spec = expected.get("plan_spec")
             guard_sql = " AND status=%s AND plan_spec IS NOT DISTINCT FROM %s::jsonb"
             guard_params = (expected.get("status"), json.dumps(spec) if spec is not None else None)
-        if self._dsn:
+        if connection is not None or self._dsn:
             try:
-                with self._connect() as conn:
+                with (nullcontext(connection) if connection is not None else self._connect()) as conn:
                     cur = conn.execute(
                         """
                         UPDATE remediation_plans SET
@@ -361,7 +378,7 @@ class RemediationStore:
                 return cur.rowcount > 0
             except Exception as exc:
                 logger.warning("pg update failed: %s", exc)
-                if not self._allow_file:
+                if connection is not None or not self._allow_file:
                     raise RuntimeError("remediation plan update failed") from exc
                 self._dsn = None
         rows = self._load_file()
@@ -450,14 +467,16 @@ class RemediationStore:
             or row.get("apply_result") != expected.get("apply_result")
         ):
             raise StaleStateError(f"plan {plan_id} changed concurrently; reload and retry")
-        voters = set()
+        round_events = []
         for event in reversed(row.get("events") or []):
-            if event["event_type"] in {"approved", "proposed"}:
+            if event["event_type"] == "approved" or (
+                event["event_type"] == "proposed" and (event.get("payload") or {}).get("spec_changed") is not False
+            ):
                 break
-            if event["event_type"] == "approval_vote":
-                voter = (event.get("payload") or {}).get("decided_by")
-                if voter and (not allowed or voter in allowed):
-                    voters.add(voter)
+            round_events.append(event)
+        voters = approval_voters(round_events)
+        if allowed:
+            voters &= allowed
         duplicate = actor in voters
         if required > 1 and not duplicate:
             self._write_event(plan_id, "approval_vote", {"decided_by": actor}, connection=connection)

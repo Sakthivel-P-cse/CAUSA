@@ -91,3 +91,15 @@ def test_concurrent_votes_advance_quorum_from_the_same_snapshot(store):
     assert [event["event_type"] for event in approved["events"]] == [
         "proposed", "approval_vote", "approval_vote", "approved"
     ]
+
+
+def test_changed_spec_resets_votes_on_the_existing_proposal(store):
+    plan = {"incident_id": _incident(), "plan_spec": {"version": 1}}
+    row = store.upsert_proposed(plan)
+    assert store.record_approval(row, "alice", 2, set())[1] == 1
+    refreshed = store.upsert_proposed({**plan, "plan_spec": {"version": 2}})
+    assert refreshed["id"] == row["id"]
+    updated, votes, _ = store.record_approval(refreshed, "bob", 2, set())
+    assert votes == 1
+    assert updated["status"] == "proposed"
+    assert store.record_approval(updated, "alice", 2, set())[0]["status"] == "approved"

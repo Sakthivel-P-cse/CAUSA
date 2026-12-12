@@ -20,7 +20,7 @@ from contracts import RankedResult, RootCauseCandidate, Weights
 from eval.calibration import evaluate_calibration, fit_calibration
 from eval.fit_from_live import fit_from_rows
 from eval.metrics import compute_metrics
-from scoring.fitted_weights import artifact_calibration, artifact_weights
+from runtime.scoring_artifact import artifact_calibration, artifact_weights
 
 SPLIT_VERSION = "rca-run-grouped-v2"
 
