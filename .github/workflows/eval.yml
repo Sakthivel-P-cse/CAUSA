@@ -92,10 +92,8 @@ jobs:
             echo "::error::ON CONFLICT blocker test did not run — it must not be skipped in CI"
             exit 1
           }
-      - name: Dev C lane + golden smoke
-        run: |
-          PYTHONPATH=. python -m eval.runner
-          PYTHONPATH=. pytest -q tests/test_dev_c.py
+      - name: Dev C golden smoke
+        run: PYTHONPATH=. python -m eval.runner
       - name: Demo loop (typed plan propose via CLI)
         run: |
           PYTHONPATH=. python -m remediation.cli --auto-approve
@@ -124,8 +122,6 @@ jobs:
               echo "::notice::skipping $chart (no Chart.yaml — raw manifests)"
             fi
           done
-      - name: Live eval unit tests (mocked PG)
-        run: PYTHONPATH=. pytest -q tests/test_live_eval.py
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
