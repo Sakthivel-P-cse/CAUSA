@@ -79,6 +79,7 @@ export default function IncidentInbox() {
   if (facetFilters.failure_type) params.set('failure_type', facetFilters.failure_type)
   if (facetFilters.status) params.set('status', facetFilters.status)
   if (facetFilters.service) params.set('service', facetFilters.service)
+  if (facetFilters.lifecycle) params.set('lifecycle', facetFilters.lifecycle)
   if (timeWindow) {
     params.set('start', timeWindow.start)
     params.set('end', timeWindow.end)
@@ -89,13 +90,9 @@ export default function IncidentInbox() {
   const page = useMemo(() => normalizeIncidentPage(data), [data])
 
   const items = useMemo(() => {
-    let list = page.items
-    if (facetFilters.lifecycle) {
-      list = list.filter(i => String(i.lifecycle || 'active') === facetFilters.lifecycle)
-    }
-    if (sort === 'priority') list = [...list].sort((a, b) => incidentPriority(b) - incidentPriority(a))
-    return list
-  }, [page.items, sort, facetFilters.lifecycle])
+    if (sort === 'priority') return [...page.items].sort((a, b) => incidentPriority(b) - incidentPriority(a))
+    return page.items
+  }, [page.items, sort])
 
   useEffect(() => {
     function onKey(e) {
@@ -171,12 +168,6 @@ export default function IncidentInbox() {
   if (loading && !data) return <Spinner label="Loading incidents" />
   if (error && !data) return <ErrorMsg error={error} />
 
-  const lifecycleFacets = items.reduce((acc, i) => {
-    const k = i.lifecycle || 'active'
-    acc[k] = (acc[k] || 0) + 1
-    return acc
-  }, {})
-
   return (
     <div className="watchdog-page inbox-page">
       <header className="watchdog-page__header">
@@ -228,7 +219,7 @@ export default function IncidentInbox() {
             failure_type: page.facets.failure_type || {},
             status: page.facets.status || {},
             service: page.facets.service || {},
-            lifecycle: lifecycleFacets,
+            lifecycle: page.facets.lifecycle,
           }}
           filters={facetFilters}
           onChange={(name, value) => updateFacets({ ...facetFilters, [name]: value })}

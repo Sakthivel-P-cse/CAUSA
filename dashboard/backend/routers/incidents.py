@@ -4,7 +4,7 @@ import asyncio
 import json
 from collections import Counter
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
@@ -70,23 +70,14 @@ def _matches(
         if conf is None or float(conf) < min_confidence:
             return False
     triggered = item.get("triggered_at")
-    if triggered and start:
+    if triggered and (start or end):
         try:
             ts = datetime.fromisoformat(str(triggered).replace("Z", "+00:00"))
             if ts.utcoffset() is None:
                 ts = ts.replace(tzinfo=timezone.utc)
-            if ts < start:
+            if (start and ts < start) or (end and ts > end):
                 return False
-        except Exception:
-            pass
-    if triggered and end:
-        try:
-            ts = datetime.fromisoformat(str(triggered).replace("Z", "+00:00"))
-            if ts.utcoffset() is None:
-                ts = ts.replace(tzinfo=timezone.utc)
-            if ts > end:
-                return False
-        except Exception:
+        except ValueError:
             pass
     return True
 
@@ -148,10 +139,11 @@ def list_incidents(
     offset: int = Query(0, ge=0),
     start: datetime | None = Query(None),
     end: datetime | None = Query(None),
+    lifecycle: Literal["active", "investigating", "resolved"] | None = None,
     store: DashboardStore = Depends(get_store),
 ) -> dict[str, Any]:
     check_time_range(start, end)
-    items = store.list_incidents_joined()
+    items = store.list_incidents_joined(summaries=True)
     filtered = [
         i
         for i in items
@@ -182,9 +174,12 @@ def list_incidents(
         )
     else:
         filtered.sort(key=lambda x: x.get("triggered_at") or "", reverse=True)
-    page = filtered[offset : offset + limit]
-    acks = get_acks()
-    return {"items": [_list_item(i, acks) for i in page], "total": len(filtered), "facets": facets}
+    acks = get_acks([str(i.get("incident_id") or i["id"]) for i in filtered])
+    lifecycles = [(item, lifecycle_for(merge_ack_fields(item, acks))) for item in filtered]
+    facets["lifecycle"] = dict(Counter(state for _, state in lifecycles))
+    matching = [item for item, state in lifecycles if lifecycle is None or lifecycle == state]
+    page = matching[offset : offset + limit]
+    return {"items": [_list_item(i, acks) for i in page], "total": len(matching), "facets": facets}
 
 
 @router.get("/history")
@@ -197,7 +192,7 @@ def list_history(
     offset: int = Query(0, ge=0),
     store: DashboardStore = Depends(get_store),
 ) -> dict[str, Any]:
-    items = store.list_incidents_joined()
+    items = store.list_incidents_joined(summaries=True)
     filtered = [
         i
         for i in items
@@ -215,7 +210,7 @@ def list_history(
         )
     ]
     page = filtered[offset : offset + limit]
-    acks = get_acks()
+    acks = get_acks([str(i.get("incident_id") or i["id"]) for i in page])
     return {
         "items": [
             {
@@ -255,22 +250,21 @@ def history_detail(
 
 @router.get("/stream")
 async def stream_incidents(request: Request, store: DashboardStore = Depends(get_store)):
-    def snapshot() -> list[dict[str, Any]]:
-        acks = get_acks()
-        return [
-            _list_item(i, acks)
-            for i in store.list_incidents_joined()
-            if is_app_scope_incident(i)
+    def snapshot() -> tuple[int, list[dict[str, Any]]]:
+        items = [
+            i for i in store.list_incidents_joined(summaries=True, active_only=True)
+            if is_app_scope_incident(i) and lifecycle_for(i) != "resolved"
         ]
+        acks = get_acks([str(i.get("incident_id") or i["id"]) for i in items[:20]])
+        return len(items), [_list_item(i, acks) for i in items[:20]]
 
     async def event_gen():
         last = ""
         while True:
             if await request.is_disconnected():
                 break
-            items = await asyncio.to_thread(snapshot)
-            active = [i for i in items if i.get("lifecycle") in {"active", "investigating"}]
-            payload = json.dumps({"active": len(active), "items": active[:20]})
+            active, items = await asyncio.to_thread(snapshot)
+            payload = json.dumps({"active": active, "items": items})
             if payload != last:
                 last = payload
                 yield f"event: incidents\ndata: {payload}\n\n"

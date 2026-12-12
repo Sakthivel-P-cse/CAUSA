@@ -34,19 +34,23 @@ def _save(data: dict[str, Any]) -> None:
     temporary.replace(_PATH)
 
 
-def get_acks() -> dict[str, dict[str, Any]]:
+def get_acks(keys: list[str] | None = None) -> dict[str, dict[str, Any]]:
     from dashboard.backend.db import DashboardStore, _iso
     store = DashboardStore()
     if store._use_pg:
         with store._connect() as conn:
-            rows = conn.execute("SELECT incident_key, acked_at, acked_by, snoozed_until FROM dashboard_incident_state").fetchall()
+            query = "SELECT incident_key, acked_at, acked_by, snoozed_until FROM dashboard_incident_state"
+            if keys is None:
+                rows = conn.execute(query).fetchall()
+            else:
+                rows = conn.execute(query + " WHERE incident_key = ANY(%s)", (keys,)).fetchall()
         return {str(key): {"acked_at": _iso(at), "acked_by": by, "snoozed_until": _iso(until)} for key, at, by, until in rows}
     with _LOCK:
         return _load()
 
 
 def get_ack(incident_key: str) -> dict[str, Any] | None:
-    return get_acks().get(str(incident_key))
+    return get_acks([str(incident_key)]).get(str(incident_key))
 
 
 def _pg_write(key: str, by: str, until: str | None, *, snooze: bool) -> dict[str, Any] | None:

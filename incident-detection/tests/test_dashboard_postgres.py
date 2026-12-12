@@ -16,6 +16,38 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.append(str(REPO_ROOT))
 
 
+def test_dashboard_summary_projection_and_active_scope(monkeypatch):
+    import uuid
+
+    from dashboard.backend.db import DashboardStore
+
+    dsn = os.getenv("CAUSA_TEST_PG_DSN")
+    if not dsn:
+        pytest.skip("CAUSA_TEST_PG_DSN not set")
+    monkeypatch.setenv("CAUSA_PG_DSN", dsn)
+    store = DashboardStore()
+    active, resolved = uuid.uuid4().hex, uuid.uuid4().hex
+    with store._connect() as conn:
+        conn.execute(
+            "INSERT INTO incidents (incident_id, alert_name, status) VALUES (%s,'active','open'), (%s,'resolved','resolved')",
+            (active, resolved),
+        )
+        conn.execute(
+            """INSERT INTO rca_reports (incident_id, alert_name, origin_candidates)
+               VALUES (%s,'active','[{"node_id":"example"}]')""",
+            (active,),
+        )
+    try:
+        cases = {item["incident_id"]: item for item in store.list_incidents_joined(summaries=True, active_only=True)}
+        assert active in cases and resolved not in cases
+        assert cases[active]["origin_candidates"] == []
+        assert store.get_report(active)["origin_candidates"] == [{"node_id": "example"}]
+    finally:
+        with store._connect() as conn:
+            conn.execute("DELETE FROM rca_reports WHERE incident_id = %s", (active,))
+            conn.execute("DELETE FROM incidents WHERE incident_id = ANY(%s)", ([active, resolved],))
+
+
 def test_operator_state_survives_processes_and_honors_database_errors(monkeypatch):
     if not all(shutil.which(command) for command in ('initdb', 'pg_ctl')):
         pytest.skip('local PostgreSQL binaries unavailable')

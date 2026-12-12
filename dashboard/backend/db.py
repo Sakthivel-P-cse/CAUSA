@@ -101,9 +101,9 @@ class DashboardStore:
                         out[str(row["incident_id"])] = row
         return out
 
-    def list_incidents_joined(self) -> list[dict[str, Any]]:
+    def list_incidents_joined(self, *, summaries: bool = False, active_only: bool = False) -> list[dict[str, Any]]:
         if self._use_pg:
-            return self._pg_list_joined()
+            return self._pg_list_joined(summaries=summaries, active_only=active_only)
         return self._file_list_joined()
 
     def _file_list_joined(self) -> list[dict[str, Any]]:
@@ -123,9 +123,26 @@ class DashboardStore:
         items.sort(key=lambda x: x.get("triggered_at") or "", reverse=True)
         return items
 
-    def _pg_list_joined(self, key: str | None = None) -> list[dict[str, Any]]:
-        report_filter = "WHERE r.id::text = %(key)s OR r.incident_id = %(key)s" if key else ""
-        orphan_filter = "AND i.incident_id = %(key)s" if key else ""
+    def _pg_list_joined(
+        self, key: str | None = None, *, summaries: bool = False, active_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        report_filters = []
+        orphan_filters = []
+        if key:
+            report_filters.append("(r.id::text = %(key)s OR r.incident_id = %(key)s)")
+            orphan_filters.append("i.incident_id = %(key)s")
+        if active_only:
+            report_filters.append("r.resolved_at IS NULL AND COALESCE(lower(i.status), '') <> 'resolved'")
+            orphan_filters.append("i.resolved_at IS NULL AND lower(i.status) <> 'resolved'")
+        report_filter = "WHERE " + " AND ".join(report_filters) if report_filters else ""
+        orphan_filter = "AND " + " AND ".join(orphan_filters) if orphan_filters else ""
+        evidence_columns = [
+            "origin_candidates", "amplifier_nodes", "blast_radius", "anomaly_scores",
+            "evidence", "timeline", "created_at", "feedback_verdict", "feedback_notes",
+            "feedback_updated_at", "first_error_span", "retry_amplification", "incident_scope",
+            "inference_evidence",
+        ]
+        evidence_projection = "" if summaries else ", " + ", ".join(f"r.{name}" for name in evidence_columns)
         params = {"key": key}
         with self._connect() as conn:
             rows = conn.execute(
@@ -133,14 +150,10 @@ class DashboardStore:
                 SELECT
                   r.id, r.triggered_at, r.alert_name, r.alerted_service,
                   r.root_cause_service, r.failure_type, r.routing, r.incident_id,
-                  r.root_cause_summary, r.origin_candidates, r.amplifier_nodes,
-                  r.blast_radius, r.anomaly_scores, r.confidence_score, r.evidence,
-                  r.timeline, r.trace_id, r.resolved_at, r.created_at,
-                  r.feedback_verdict, r.feedback_notes, r.feedback_updated_at,
-                  r.first_error_span, r.retry_amplification, r.incident_scope,
-                  r.inference_evidence,
+                  r.root_cause_summary, r.confidence_score, r.trace_id, r.resolved_at,
                   i.severity, i.status, i.window_start, i.window_end,
                   i.telemetry_refs, i.namespace, i.node
+                  {evidence_projection}
                 FROM rca_reports r
                 LEFT JOIN incidents i ON i.incident_id = r.incident_id
                 {report_filter}
@@ -151,15 +164,12 @@ class DashboardStore:
             cols = [
                 "id", "triggered_at", "alert_name", "alerted_service",
                 "root_cause_service", "failure_type", "routing", "incident_id",
-                "root_cause_summary", "origin_candidates", "amplifier_nodes",
-                "blast_radius", "anomaly_scores", "confidence_score", "evidence",
-                "timeline", "trace_id", "resolved_at", "created_at",
-                "feedback_verdict", "feedback_notes", "feedback_updated_at",
-                "first_error_span", "retry_amplification", "incident_scope",
-                "inference_evidence",
+                "root_cause_summary", "confidence_score", "trace_id", "resolved_at",
                 "severity", "status", "window_start", "window_end",
                 "telemetry_refs", "namespace", "node",
             ]
+            if not summaries:
+                cols.extend(evidence_columns)
             reports = [dict(zip(cols, row)) for row in rows]
             orphan = conn.execute(
                 f"""
