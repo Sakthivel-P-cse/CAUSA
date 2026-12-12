@@ -292,17 +292,32 @@ class IncidentStore:
 
     # ── baseline store (optional shared copy) ─────────────────────────
 
-    def upsert_baselines(self, baselines: dict[tuple[str, str], Baseline]) -> None:
-        with self._connect() as conn:
+    def upsert_baselines(
+        self, baselines: dict[tuple[str, str], Baseline], *,
+        capture_window: tuple[datetime, datetime] | None = None,
+    ) -> None:
+        with self._connect() as conn, conn.transaction():
+            if capture_window:
+                start, end = capture_window
+                overlap = conn.execute(
+                    """SELECT EXISTS (
+                           SELECT 1 FROM incidents
+                           WHERE COALESCE(window_start, triggered_at) <= %s
+                             AND (resolved_at IS NULL OR resolved_at >= %s)
+                       )""",
+                    (end, start),
+                ).fetchone()[0]
+                if overlap:
+                    raise ValueError("baseline capture window overlaps a recorded incident")
             with conn.cursor() as cur:
                 for (node, metric), b in baselines.items():
                     cur.execute(
                         """
                         INSERT INTO anomaly_baseline (node, metric, median, mad, n, captured_at)
-                        VALUES (%s,%s,%s,%s,%s, NOW())
+                        VALUES (%s,%s,%s,%s,%s, COALESCE(%s, NOW()))
                         ON CONFLICT (node, metric) DO UPDATE SET
                             median=EXCLUDED.median, mad=EXCLUDED.mad,
-                            n=EXCLUDED.n, captured_at=NOW()
+                            n=EXCLUDED.n, captured_at=EXCLUDED.captured_at
                         """,
-                        (node, metric, b.median, b.mad, b.n),
+                        (node, metric, b.median, b.mad, b.n, capture_window[1] if capture_window else None),
                     )

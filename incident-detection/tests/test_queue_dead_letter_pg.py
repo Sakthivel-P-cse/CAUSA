@@ -105,3 +105,31 @@ def test_terminal_report_failure_keeps_rca_trigger(monkeypatch):
     with connect() as conn:
         assert conn.execute("SELECT 1 FROM rca_reports WHERE incident_id = %s", (incident,)).fetchone()
         assert not conn.execute("SELECT 1 FROM rca_trigger_queue WHERE incident_id = %s", (incident,)).fetchone()
+
+
+def test_contaminated_window_preserves_existing_baseline():
+    from datetime import datetime, timedelta, timezone
+
+    from contracts import Baseline
+    from ingest.trigger.state import IncidentStore
+
+    store = IncidentStore(DSN)
+    node = uuid.uuid4().hex
+    key = (node, "error_rate")
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(minutes=30)
+    store.upsert_baselines({key: Baseline(median=0.01, mad=0.01, n=30)})
+    try:
+        with store._connect() as conn:
+            conn.execute(
+                "INSERT INTO incidents (incident_id, alert_name, triggered_at) VALUES (%s,'noise',%s)",
+                (node, end),
+            )
+        with pytest.raises(ValueError, match="overlaps a recorded incident"):
+            store.upsert_baselines({key: Baseline(median=0.9, mad=0.01, n=30)}, capture_window=(start, end))
+        with store._connect() as conn:
+            assert conn.execute("SELECT median FROM anomaly_baseline WHERE node=%s", (node,)).fetchone() == (0.01,)
+    finally:
+        with store._connect() as conn:
+            conn.execute("DELETE FROM incidents WHERE incident_id=%s", (node,))
+            conn.execute("DELETE FROM anomaly_baseline WHERE node=%s", (node,))

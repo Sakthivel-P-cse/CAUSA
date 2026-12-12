@@ -34,10 +34,15 @@ has its own explicit uncalibrated configuration.
 
 ## Corpus workflow
 
+Scheduled baseline replacement is disabled by default. For the local demo,
+verify a healthy window with fault injection off and run
+`WINDOW_MIN=30 ./scripts/recapture-baselines.sh --confirm-clean-window`.
+Database capture rejects windows that overlap recorded incidents.
+
 Run clean baselines with every chaos flag disabled, execute each scenario
 multiple times across different loads and topologies, capture operator-confirmed
 ground truth with labeler, verification time and topology provenance, then
-export the joined rows and run:
+export the joined rows and build the model artifact.
 
 ```sh
 python -m eval.corpus_pipeline \

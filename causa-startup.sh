@@ -210,7 +210,7 @@ main() {
   )"
   if [[ "${baseline_n}" == "0" || -z "${baseline_n}" ]]; then
     log "WARNING: anomaly_baseline is empty — RCA will abstain until baselines exist"
-    log "Run after demo is healthy: SETTLE_SEC=30 WINDOW_MIN=20 ./scripts/recapture-baselines.sh"
+    log "After 20 clean minutes: WINDOW_MIN=20 ./scripts/recapture-baselines.sh --confirm-clean-window"
   else
     log "anomaly_baseline rows: ${baseline_n}"
   fi

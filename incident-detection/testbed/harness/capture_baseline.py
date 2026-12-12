@@ -79,6 +79,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--dsn", default=None, help="Postgres DSN for --write-db")
     args = p.parse_args(argv)
+    if args.window_minutes <= 0:
+        p.error("--window-minutes must be positive")
 
     kwargs = {}
     if args.prometheus_url:
@@ -119,15 +121,16 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         adapter.close()
 
-    save_baselines(baselines, args.out)
-    logger.info("Wrote %d baselines → %s", len(baselines), args.out)
-
     if args.write_db:
         from ingest.trigger.state import IncidentStore, dsn_from_env
 
         dsn = args.dsn or os.getenv("CAUSA_PG_DSN") or dsn_from_env()
-        IncidentStore(dsn=dsn).upsert_baselines(baselines)
-        logger.info("Upserted %d baselines into anomaly_baseline", len(baselines))
+        IncidentStore(dsn=dsn).upsert_baselines(
+            baselines, capture_window=(end - timedelta(minutes=args.window_minutes), end),
+        )
+        logger.info("Upserted %d baselines into anomaly_baseline for window ending %s", len(baselines), end)
+    save_baselines(baselines, args.out)
+    logger.info("Wrote %d baselines → %s", len(baselines), args.out)
     return 0
 
 
