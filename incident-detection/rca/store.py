@@ -151,20 +151,22 @@ class RCAStore:
         try:
             process(row[0])
         except Exception as exc:
-            with self._connect() as conn:
+            with self._connect() as conn, conn.transaction():
                 attempts = conn.execute(
                     "UPDATE rca_trigger_queue SET lease_until=NOW() + interval '30 seconds', "
                     "lease_token=NULL, attempts=attempts + 1, last_error=%s "
                     "WHERE incident_id=%s AND lease_token=%s RETURNING attempts",
                     (str(exc)[:1000], row[0], token),
                 ).fetchone()
-                if attempts and attempts[0] >= self._max_trigger_attempts:
-                    conn.execute("DELETE FROM rca_trigger_queue WHERE incident_id=%s", (row[0],))
-                    TRIGGERS_ABANDONED.inc()
-                    logger.error(
-                        "Abandoned RCA trigger %s after %d attempts: %s", row[0], attempts[0], exc
-                    )
+                abandoned = bool(attempts and attempts[0] >= self._max_trigger_attempts)
+                if abandoned:
                     self._record_abandoned(conn, row[0], str(exc))
+                    conn.execute("DELETE FROM rca_trigger_queue WHERE incident_id=%s", (row[0],))
+            if abandoned:
+                TRIGGERS_ABANDONED.inc()
+                logger.error(
+                    "Abandoned RCA trigger %s after %d attempts: %s", row[0], attempts[0], exc
+                )
             raise
         finally:
             stop.set()
@@ -175,23 +177,21 @@ class RCAStore:
         return True
 
     def _record_abandoned(self, conn, incident_id: str, reason: str) -> None:
-        try:
-            conn.execute(
-                """
-                INSERT INTO rca_reports (
-                    triggered_at, alert_name, alerted_service, incident_id, root_cause_summary,
-                    origin_candidates, amplifier_nodes, blast_radius, anomaly_scores, evidence, timeline
-                )
-                SELECT NOW(), COALESCE(i.alert_name, 'unknown'), i.alerted_service, %s, %s,
-                       '[]', '[]', '[]', '{}', '[]', '[]'
-                FROM (SELECT 1) AS seed
-                LEFT JOIN incidents i ON i.incident_id = %s
-                ON CONFLICT (incident_id) WHERE incident_id IS NOT NULL DO NOTHING
-                """,
-                (incident_id, f"RCA abstained: processing_failed ({reason[:200]})", incident_id),
+        conn.execute(
+            """
+            INSERT INTO rca_reports (
+                triggered_at, alert_name, alerted_service, incident_id, root_cause_summary,
+                origin_candidates, amplifier_nodes, blast_radius, anomaly_scores, evidence, timeline
             )
-        except Exception:
-            logger.exception("Could not record abandoned abstain report for %s", incident_id)
+            SELECT NOW(), COALESCE(i.alert_name, 'unknown'), i.alerted_service, %s, %s,
+                   '[]', '[]', '[]', '{}', '[]', '[]'
+            FROM (SELECT 1) AS seed
+            LEFT JOIN incidents i ON i.incident_id = %s
+            ON CONFLICT (incident_id) WHERE incident_id IS NOT NULL DO NOTHING
+            """,
+            (incident_id, f"RCA abstained: processing_failed ({reason[:200]})", incident_id),
+        )
+
     def load_incident(self, incident_id: str) -> IncidentState:
         with self._connect() as conn:
             row = conn.execute(

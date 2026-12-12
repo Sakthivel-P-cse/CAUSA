@@ -71,3 +71,37 @@ def test_failing_rca_trigger_is_abandoned_after_the_limit():
             "SELECT root_cause_summary FROM rca_reports WHERE incident_id = %s", (incident,)
         ).fetchone()
     assert summary and summary[0].startswith("RCA abstained: processing_failed")
+
+
+def test_terminal_report_failure_keeps_rca_trigger(monkeypatch):
+    import psycopg
+
+    from rca.store import RCAStore
+
+    def connect():
+        return psycopg.connect(DSN, autocommit=True)
+
+    def fail(_incident_id):
+        raise LookupError("incident not found")
+
+    def report_failed(*_args):
+        raise RuntimeError("terminal report write failed")
+
+    store = RCAStore(connect_factory=connect, max_trigger_attempts=1)
+    incident = f"inc-{uuid.uuid4().hex}"
+    with connect() as conn:
+        conn.execute("DELETE FROM rca_trigger_queue")
+    store.enqueue_trigger([incident])
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_record_abandoned", report_failed)
+        with pytest.raises(RuntimeError, match="terminal report write failed"):
+            store.process_trigger(fail)
+    with connect() as conn:
+        row = conn.execute("SELECT attempts FROM rca_trigger_queue WHERE incident_id = %s", (incident,))
+        assert row.fetchone() == (0,)
+        conn.execute("UPDATE rca_trigger_queue SET lease_until = NULL WHERE incident_id = %s", (incident,))
+    with pytest.raises(LookupError):
+        store.process_trigger(fail)
+    with connect() as conn:
+        assert conn.execute("SELECT 1 FROM rca_reports WHERE incident_id = %s", (incident,)).fetchone()
+        assert not conn.execute("SELECT 1 FROM rca_trigger_queue WHERE incident_id = %s", (incident,)).fetchone()
