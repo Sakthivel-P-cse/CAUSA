@@ -90,6 +90,20 @@ spec:
                   created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
               );
 
+              ALTER TABLE rca_reports
+                  ADD COLUMN IF NOT EXISTS incident_id TEXT,
+                  ADD COLUMN IF NOT EXISTS origin_candidates JSONB,
+                  ADD COLUMN IF NOT EXISTS amplifier_nodes JSONB,
+                  ADD COLUMN IF NOT EXISTS blast_radius JSONB,
+                  ADD COLUMN IF NOT EXISTS anomaly_scores JSONB,
+                  ADD COLUMN IF NOT EXISTS first_error_span JSONB,
+                  ADD COLUMN IF NOT EXISTS retry_amplification JSONB,
+                  ADD COLUMN IF NOT EXISTS incident_scope JSONB,
+                  ADD COLUMN IF NOT EXISTS inference_evidence JSONB,
+                  ADD COLUMN IF NOT EXISTS feedback_verdict TEXT,
+                  ADD COLUMN IF NOT EXISTS feedback_notes TEXT,
+                  ADD COLUMN IF NOT EXISTS feedback_updated_at TIMESTAMPTZ;
+
               CREATE INDEX IF NOT EXISTS idx_rca_triggered_at
                   ON rca_reports (triggered_at DESC);
               CREATE INDEX IF NOT EXISTS idx_rca_failure_type

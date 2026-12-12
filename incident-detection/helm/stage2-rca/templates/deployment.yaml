@@ -55,6 +55,7 @@ spec:
                 secretKeyRef:
                   name: {{ if .Values.existingSecret }}{{ .Values.existingSecret }}{{ else }}{{ include "stage2-rca.fullname" . }}-secret{{ end }}
                   key: PGPASSWORD
+            {{- if has (toString .Values.remediation.autoPropose) (list "1" "true" "True" "yes" "YES") }}
             - name: REMEDIATION_PGUSER
               value: "causa_remediator"
             - name: REMEDIATION_PGPASSWORD
@@ -62,6 +63,7 @@ spec:
                 secretKeyRef:
                   name: {{ if .Values.existingSecret }}{{ .Values.existingSecret }}{{ else }}{{ include "stage2-rca.fullname" . }}-secret{{ end }}
                   key: REMEDIATION_PGPASSWORD
+            {{- end }}
             - name: CAUSA_REMEDIATION_AUTO_PROPOSE
               value: {{ .Values.remediation.autoPropose | quote }}
             - name: CAUSA_REMEDIATION_AUTO_APPLY

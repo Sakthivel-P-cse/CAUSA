@@ -120,6 +120,9 @@ spec:
               GRANT CONNECT ON DATABASE "{{ .Values.auth.database }}" TO causa_remediator;
               GRANT USAGE ON SCHEMA public TO causa_remediator;
               GRANT SELECT ON incidents, rca_reports, anomaly_baseline TO causa_remediator;
+              GRANT SELECT, INSERT, UPDATE ON dashboard_incident_state TO causa_remediator;
+              GRANT UPDATE (feedback_verdict, feedback_notes, feedback_updated_at)
+                  ON rca_reports TO causa_remediator;
               GRANT SELECT, INSERT, UPDATE, DELETE ON remediation_plans TO causa_remediator;
               GRANT SELECT, INSERT, UPDATE, DELETE ON remediation_events TO causa_remediator;
 
