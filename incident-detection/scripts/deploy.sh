@@ -106,6 +106,34 @@ VALUES_FILE="values-${ENV}.yaml"
 # Storage class used for PersistentVolumeClaims in prod.
 # Override at runtime:  STORAGE_CLASS=my-class ./scripts/deploy.sh prod
 STORAGE_CLASS="${STORAGE_CLASS:-standard}"
+declare -A PROD_IMAGES=(
+  [causa-ingest]="${CAUSA_INGEST_IMAGE:-}"
+  [stage2-rca]="${CAUSA_STAGE2_IMAGE:-}"
+)
+if [[ "${DEPLOY_REMEDIATION_WORKER:-0}" == "1" ]]; then
+  PROD_IMAGES[causa-remediation-worker]="${CAUSA_REMEDIATION_WORKER_IMAGE:-}"
+fi
+
+if [[ "${ENV}" == "prod" ]]; then
+  for chart in "${!PROD_IMAGES[@]}"; do
+    if [[ ! "${PROD_IMAGES[$chart]}" =~ ^[^[:space:]@,]+@sha256:[0-9a-f]{64}$ ]]; then
+      echo "ERROR: $chart requires an image in repository@sha256:<digest> format."
+      echo "Set CAUSA_INGEST_IMAGE, CAUSA_STAGE2_IMAGE and, for the optional worker, CAUSA_REMEDIATION_WORKER_IMAGE."
+      exit 1
+    fi
+  done
+fi
+
+secret_has_keys() {
+  local namespace="$1" secret="$2" key value
+  shift 2
+  for key in "$@"; do
+    if ! value="$(kubectl -n "$namespace" get secret "$secret" -o "jsonpath={.data.$key}" 2>/dev/null)" || [[ -z "$value" ]]; then
+      echo "ERROR: Secret '$namespace/$secret' requires a nonempty '$key' key." >&2
+      return 1
+    fi
+  done
+}
 
 echo "========================================================"
 echo "  Causa Observability Stack — Deploying [${ENV^^}]"
@@ -148,15 +176,18 @@ if [[ "${ENV}" == "prod" ]]; then
   # Create it with:
   #   kubectl create namespace postgres --dry-run=client -o yaml | kubectl apply -f -
   #   kubectl -n postgres create secret generic postgres-secret \
-  #     --from-literal=postgres-password='<STRONG_PASSWORD>'
-  if ! kubectl -n postgres get secret postgres-secret &>/dev/null; then
+  #     --from-literal=postgres-password='<STRONG_PASSWORD>' ...
+  if ! secret_has_keys postgres postgres-secret postgres-password remediator-password rca-engine-password eval-password; then
     echo ""
-    echo "ERROR: Production secret 'postgres-secret' not found in namespace 'postgres'."
+    echo "ERROR: Production secret 'postgres-secret' is incomplete or missing in namespace 'postgres'."
     echo "  Create it before deploying prod:"
     echo ""
     echo "    kubectl create namespace postgres --dry-run=client -o yaml | kubectl apply -f -"
     echo "    kubectl -n postgres create secret generic postgres-secret \\"
-    echo "      --from-literal=postgres-password='<STRONG_PASSWORD>'"
+    echo "      --from-literal=postgres-password='<STRONG_PASSWORD>' \\"
+    echo "      --from-literal=remediator-password='<REMEDIATOR_PASSWORD>' \\"
+    echo "      --from-literal=rca-engine-password='<RCA_ENGINE_PASSWORD>' \\"
+    echo "      --from-literal=eval-password='<EVAL_PASSWORD>'"
     echo ""
     exit 1
   fi
@@ -237,9 +268,9 @@ if [[ "${ENV}" == "prod" ]]; then
   fi
   echo "  ✓ minio-loki-secret exists"
 
-  if ! kubectl -n causa-ingest get secret causa-ingest-secret &>/dev/null; then
+  if ! secret_has_keys causa-ingest causa-ingest-secret PGPASSWORD; then
     echo ""
-    echo "ERROR: Production secret 'causa-ingest-secret' not found in namespace 'causa-ingest'."
+    echo "ERROR: Production secret 'causa-ingest-secret' is incomplete or missing."
     echo "  The ingest trigger writes incident + ground-truth state as the postgres"
     echo "  'causa' user; without this secret every write fails silently."
     echo "  kubectl create namespace causa-ingest --dry-run=client -o yaml | kubectl apply -f -"
@@ -249,9 +280,9 @@ if [[ "${ENV}" == "prod" ]]; then
   fi
   echo "  ✓ causa-ingest-secret exists"
 
-  if ! kubectl -n stage2-rca get secret stage2-rca-secret &>/dev/null; then
+  if ! secret_has_keys stage2-rca stage2-rca-secret PGPASSWORD; then
     echo ""
-    echo "ERROR: Production secret 'stage2-rca-secret' not found in namespace 'stage2-rca'."
+    echo "ERROR: Production secret 'stage2-rca-secret' is incomplete or missing."
     echo "  Its PGPASSWORD value must match the Postgres rca_engine role."
     echo "  kubectl create namespace stage2-rca --dry-run=client -o yaml | kubectl apply -f -"
     echo "  kubectl -n stage2-rca create secret generic stage2-rca-secret \\"
@@ -259,6 +290,10 @@ if [[ "${ENV}" == "prod" ]]; then
     exit 1
   fi
   echo "  ✓ stage2-rca-secret exists"
+
+  if [[ -v PROD_IMAGES[causa-remediation-worker] ]]; then
+    secret_has_keys causa-remediation causa-remediation-worker-secret PGPASSWORD
+  fi
 
   # Verify the storage class exists on this cluster
   if ! kubectl get storageclass "${STORAGE_CLASS}" &>/dev/null; then
@@ -295,16 +330,21 @@ helm_deploy() {
   echo "[${step}/${total}] Deploying ${release} → namespace: ${namespace}"
   echo "──────────────────────────────────────────────────────"
 
+  # In prod, forward the (possibly overridden) storage class into each chart
+  local extra_args=() image_ref
+  if [[ "${ENV}" == "prod" ]]; then
+    extra_args+=(--set "persistence.storageClassName=${STORAGE_CLASS}")
+    image_ref="${PROD_IMAGES[$chart]:-}"
+    if [[ -n "$image_ref" ]]; then
+      extra_args+=(--set-string "image.repository=${image_ref%@*}" --set-string "image.digest=${image_ref##*@}")
+    fi
+  fi
+
   helm lint "${chart_dir}" \
     -f "${chart_dir}/values.yaml" \
     -f "${chart_dir}/${VALUES_FILE}" \
+    "${extra_args[@]}" \
     --quiet
-
-  # In prod, forward the (possibly overridden) storage class into each chart
-  local extra_args=()
-  if [[ "${ENV}" == "prod" ]]; then
-    extra_args+=(--set "persistence.storageClassName=${STORAGE_CLASS}")
-  fi
 
   helm upgrade --install "${release}" "${chart_dir}" \
     --namespace "${namespace}" \

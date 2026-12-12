@@ -23,7 +23,7 @@ spec:
           restartPolicy: OnFailure
           containers:
             - name: capture-baseline
-              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              image: {{ include "causa-ingest.image" . | quote }}
               imagePullPolicy: {{ .Values.image.pullPolicy }}
               command: ["python", "-m", "testbed.harness.capture_baseline"]
               args:

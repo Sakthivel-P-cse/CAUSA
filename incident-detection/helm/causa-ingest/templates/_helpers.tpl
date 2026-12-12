@@ -26,3 +26,7 @@ app.kubernetes.io/part-of: causa
 app.kubernetes.io/name: {{ include "causa-ingest.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
+
+{{- define "causa-ingest.image" -}}
+{{ .Values.image.repository }}{{ if .Values.image.digest }}@{{ .Values.image.digest }}{{ else }}:{{ .Values.image.tag }}{{ end }}
+{{- end }}

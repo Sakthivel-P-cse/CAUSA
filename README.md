@@ -122,6 +122,11 @@ cp .env.example .env
 Keep services on a trusted private network and never commit real credentials.
 See the [service access policy](SECURITY.md) and [.env.example](.env.example).
 
+For `incident-detection/scripts/deploy.sh prod`, set `CAUSA_INGEST_IMAGE` and
+`CAUSA_STAGE2_IMAGE` to registry image references in
+`repository@sha256:<digest>` form. Also set `CAUSA_REMEDIATION_WORKER_IMAGE` if
+deploying the optional worker with `DEPLOY_REMEDIATION_WORKER=1`.
+
 | Variables | Purpose |
 | --- | --- |
 | `CAUSA_TRUSTED_IDENTITY_HEADER` | Dashboard operator identity from an authenticating reverse proxy. |
