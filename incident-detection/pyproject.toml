@@ -38,7 +38,9 @@ packages = [
     "classify",
     "eval",
     "remediation",
+    "remediation.apply",
     "remediation.branches",
+    "runtime",
     "fixtures",
 ]
 
@@ -46,6 +48,7 @@ packages = [
 # The chaos CRDs are data the harness reads at runtime (catalog.CHAOS_DIR); ship
 # them so `run_scenario` works from an installed distribution, not just in-tree.
 testbed = ["chaos/*.yaml"]
+runtime = ["profiles/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

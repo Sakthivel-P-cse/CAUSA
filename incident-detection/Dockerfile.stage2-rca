@@ -29,7 +29,6 @@ COPY incident-detection/classify/ ./classify/
 COPY incident-detection/eval/ ./eval/
 COPY incident-detection/remediation/ ./remediation/
 COPY incident-detection/runtime/ ./runtime/
-COPY incident-detection/profiles/ ./profiles/
 COPY incident-detection/fixtures/ ./fixtures/
 COPY incident-detection/testbed/ ./testbed/
 COPY dashboard/backend/ /app/dashboard/backend/

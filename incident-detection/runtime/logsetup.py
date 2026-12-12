@@ -26,6 +26,8 @@ class JsonFormatter(logging.Formatter):
 
 
 def configure_logging(default_level: str = "INFO") -> None:
+    from runtime.profile import log_effective_profile
+
     level = os.getenv("LOG_LEVEL", default_level)
     if os.getenv("LOG_FORMAT", "text").lower() == "json":
         handler = logging.StreamHandler()
@@ -37,3 +39,4 @@ def configure_logging(default_level: str = "INFO") -> None:
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",
             force=True,
         )
+    log_effective_profile()

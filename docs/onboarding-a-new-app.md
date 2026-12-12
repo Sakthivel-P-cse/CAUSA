@@ -14,7 +14,7 @@ Set these on the **causa-ingest** Helm release (see `incidents/helm/causa-ingest
 
 Optional tuning (not required for first traffic):
 
-- `CAUSA_PROFILE=generic` (default) — no app-specific JSON profile needed
+- `CAUSA_PROFILE=generic` for applications outside the bundled OpenTelemetry Demo.
 - `CAUSA_MONITORED_SERVICES_REGEX` / `CAUSA_EXCLUDED_SERVICES_REGEX` — narrow scope
 - `REMEDIATION_SERVICE_ALLOWLIST` — restrict remediation to named services
 
@@ -48,4 +48,4 @@ PROMETHEUS_URL=http://127.0.0.1:9090 python scripts/capture_live_baselines.py
 
 ## Optional profile overrides
 
-`shared/profiles/otel-demo.json` is an **example** of extra remediation capabilities for the OpenTelemetry Demo. Copy the pattern only if you need per-service remediation tuning; discovery does not depend on it.
+`incident-detection/runtime/profiles/otel-demo.json` shows the OpenTelemetry Demo remediation capabilities. Select an existing profile or add a profile file when you need per-service remediation tuning.

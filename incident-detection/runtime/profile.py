@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -52,8 +53,8 @@ class ProfileConfig:
             monitored_services_regex=str(raw.get("monitored_services_regex") or ""),
             excluded_services_regex=str(raw.get("excluded_services_regex") or ""),
             internal_namespaces=[str(x) for x in (raw.get("internal_namespaces") or [])],
-            configmap_name=str(raw.get("configmap_name") or "flagd-config"),
-            configmap_key=str(raw.get("configmap_key") or "demo.flagd.json"),
+            configmap_name=str(raw.get("configmap_name", "flagd-config")),
+            configmap_key=str(raw.get("configmap_key", "demo.flagd.json")),
             remediation_base_branch=str(raw.get("remediation_base_branch") or "master"),
             min_confidence=float(raw.get("min_confidence") or 0.15),
             alert_mapping=AlertMapping(
@@ -68,7 +69,7 @@ class ProfileConfig:
 
 
 def _profiles_root() -> Path:
-    return Path(__file__).resolve().parents[1] / "profiles"
+    return Path(__file__).resolve().parent / "profiles"
 
 
 def _default_profile_dict() -> dict[str, Any]:
@@ -208,19 +209,39 @@ def _apply_env_overrides(raw: dict[str, Any]) -> dict[str, Any]:
 
 @lru_cache(maxsize=4)
 def load_profile(profile_name: str | None = None) -> ProfileConfig:
-    name = (profile_name or os.getenv("CAUSA_PROFILE", DEFAULT_PROFILE) or DEFAULT_PROFILE).strip() or DEFAULT_PROFILE
+    requested = (profile_name or os.getenv("CAUSA_PROFILE", "")).strip()
+    name = requested or DEFAULT_PROFILE
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", name):
+        raise ValueError(f"invalid Causa profile name: {name!r}")
     base = _default_profile_dict()
     p = _profiles_root() / f"{name}.json"
     if p.is_file():
         try:
             file_data = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(file_data, dict):
-                base = _deep_update(base, file_data)
         except (OSError, ValueError):
-            logger.exception("profile %s is unreadable; using built-in defaults", p)
+            raise ValueError(f"Causa profile {name!r} is unreadable") from None
+        if not isinstance(file_data, dict):
+            raise ValueError(f"Causa profile {name!r} must be a JSON object")
+        for key in ("namespaces", "service_allowlist", "auto_actions"):
+            if key in file_data and (
+                not isinstance(file_data[key], list)
+                or any(not isinstance(value, str) or not value.strip() for value in file_data[key])
+            ):
+                raise ValueError(f"Causa profile {name!r} requires a list of names for {key}")
+        base = _deep_update(base, file_data)
+    elif requested:
+        raise ValueError(f"Causa profile {name!r} was not found")
     base = _apply_env_overrides(base)
     base["name"] = name
     return ProfileConfig.from_dict(base)
+
+
+def log_effective_profile() -> None:
+    config = load_profile()
+    logger.info(
+        "Causa profile=%s allowed_namespaces=%s remediation_namespace=%s automatic_actions=%s",
+        config.name, config.namespaces, config.remediation_namespace, config.auto_actions,
+    )
 
 
 def remediation_namespace() -> str:
