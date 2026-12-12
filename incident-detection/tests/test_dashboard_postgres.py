@@ -20,12 +20,17 @@ def test_dashboard_summary_projection_and_active_scope(monkeypatch):
     import uuid
 
     from dashboard.backend.db import DashboardStore
+    from ingest.trigger.state import IncidentStore
+    from rca.store import RCAStore
 
     dsn = os.getenv("CAUSA_TEST_PG_DSN")
     if not dsn:
         pytest.skip("CAUSA_TEST_PG_DSN not set")
     monkeypatch.setenv("CAUSA_PG_DSN", dsn)
     store = DashboardStore()
+    store.check_available()
+    IncidentStore(dsn).check_available()
+    RCAStore(connect_factory=store._connect).check_available()
     active, resolved = uuid.uuid4().hex, uuid.uuid4().hex
     with store._connect() as conn:
         conn.execute(

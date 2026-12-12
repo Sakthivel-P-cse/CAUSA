@@ -188,6 +188,21 @@ def test_worker_refuses_queued_automatic_approval_when_disabled(monkeypatch):
     dispatch.assert_not_called()
 
 
+@pytest.mark.parametrize("scope", ["other/otel-demo", "test-cluster/otel-demo"])
+def test_slo_queries_scope_all_selectors_to_the_approved_target(monkeypatch, scope):
+    from remediation import slo
+
+    monkeypatch.setenv("REMEDIATION_PROMETHEUS_SCOPE", scope)
+    query = Mock(return_value=[])
+    monkeypatch.setattr(slo, "_instant", query)
+    snapshot = slo.snapshot_service("payment", target=spec().target)
+    assert not snapshot.fresh
+    for call in query.call_args_list:
+        promql = call.args[0]
+        assert ('k8s_cluster_name="test-cluster"' in promql) == (scope != "test-cluster/otel-demo")
+        assert ('k8s_namespace_name="otel-demo"' in promql) == (scope != "test-cluster/otel-demo")
+
+
 def test_observe_waits_for_entire_post_action_window(monkeypatch):
     monkeypatch.setenv('REMEDIATION_OBSERVE_SLEEP_S','15')
     sleep=Mock();monkeypatch.setattr(worker.time,'sleep',sleep)

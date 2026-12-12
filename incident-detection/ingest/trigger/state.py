@@ -63,7 +63,26 @@ class IncidentStore:
 
     def check_available(self) -> None:
         with self._connect() as conn:
-            conn.execute("SELECT 1")
+            conn.execute(
+                """SELECT i.snapshot_status, w.attempts, d.dead_at, o.sent_at, p.recorded_at
+                   FROM incidents i, trigger_webhooks w, trigger_webhooks_dead d,
+                        stage2_outbox o, pending_incident_resolutions p LIMIT 0"""
+            )
+            grants = conn.execute(
+                """SELECT has_table_privilege('incidents', 'INSERT')
+                      AND has_table_privilege('incidents', 'UPDATE')
+                      AND has_table_privilege('trigger_webhooks', 'INSERT')
+                      AND has_table_privilege('trigger_webhooks', 'UPDATE')
+                      AND has_table_privilege('trigger_webhooks', 'DELETE')
+                      AND has_table_privilege('trigger_webhooks_dead', 'INSERT')
+                      AND has_table_privilege('stage2_outbox', 'INSERT')
+                      AND has_table_privilege('stage2_outbox', 'UPDATE')
+                      AND has_table_privilege('pending_incident_resolutions', 'INSERT')
+                      AND has_table_privilege('pending_incident_resolutions', 'UPDATE')
+                      AND has_table_privilege('pending_incident_resolutions', 'DELETE')"""
+            ).fetchone()
+            if not grants[0]:
+                raise RuntimeError("ingest persistence grants are incomplete")
 
     def enqueue_webhook(self, payload: dict[str, Any]) -> None:
         with self._connect() as conn:

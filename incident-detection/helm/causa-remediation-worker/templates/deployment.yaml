@@ -57,6 +57,13 @@ spec:
             initialDelaySeconds: 30
             periodSeconds: 30
             failureThreshold: 3
+          readinessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "import os, sys, time; p = os.environ.get('REMEDIATION_HEARTBEAT_FILE', '/tmp/causa-worker-heartbeat') + '.ready'; sys.exit(0 if time.time() - float(open(p).read()) <= {{ .Values.livenessMaxAgeSeconds }} else 1)"
+            periodSeconds: 10
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:

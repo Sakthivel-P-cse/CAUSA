@@ -75,6 +75,22 @@ class DashboardStore:
 
         return psycopg.connect(self._dsn, autocommit=True)
 
+    def check_available(self) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """SELECT r.inference_evidence, r.incident_scope, i.telemetry_refs, a.snoozed_until
+                   FROM rca_reports r, incidents i, dashboard_incident_state a LIMIT 0"""
+            )
+            grants = conn.execute(
+                """SELECT has_table_privilege('dashboard_incident_state', 'INSERT')
+                      AND has_table_privilege('dashboard_incident_state', 'UPDATE')
+                      AND has_column_privilege('rca_reports', 'feedback_verdict', 'UPDATE')
+                      AND has_column_privilege('rca_reports', 'feedback_notes', 'UPDATE')
+                      AND has_column_privilege('rca_reports', 'feedback_updated_at', 'UPDATE')"""
+            ).fetchone()
+            if not grants[0]:
+                raise RuntimeError("dashboard persistence grants are incomplete")
+
     def _file_incidents(self) -> list[dict[str, Any]]:
         data = _load_json(outputs_dir() / "incidents.json") or []
         return data if isinstance(data, list) else []

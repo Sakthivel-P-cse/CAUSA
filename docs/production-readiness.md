@@ -32,6 +32,13 @@ has its own explicit uncalibrated configuration.
 - A canary failure proves that rollback failure is surfaced rather than
   reported as success.
 
+The remediation worker requires SLO data scoped to the approved target's
+cluster and namespace. For shared telemetry, publish
+`k8s_cluster_name` and `k8s_namespace_name` on the span metrics. For a
+Prometheus endpoint dedicated to one cluster and namespace, set
+`REMEDIATION_PROMETHEUS_SCOPE=<cluster>/<namespace>` on the worker after
+verifying that tenancy.
+
 ## Corpus workflow
 
 Scheduled baseline replacement is disabled by default. For the local demo,

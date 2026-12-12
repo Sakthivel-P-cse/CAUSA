@@ -111,7 +111,19 @@ class RCAStore:
 
     def check_available(self) -> None:
         with self._connect() as conn:
-            conn.execute("SELECT 1")
+            conn.execute(
+                """SELECT r.inference_evidence, i.telemetry_refs, b.n, q.lease_token, q.attempts
+                   FROM rca_reports r, incidents i, anomaly_baseline b, rca_trigger_queue q LIMIT 0"""
+            )
+            grants = conn.execute(
+                """SELECT has_table_privilege('rca_reports', 'INSERT')
+                      AND has_table_privilege('rca_reports', 'UPDATE')
+                      AND has_table_privilege('rca_trigger_queue', 'INSERT')
+                      AND has_table_privilege('rca_trigger_queue', 'UPDATE')
+                      AND has_table_privilege('rca_trigger_queue', 'DELETE')"""
+            ).fetchone()
+            if not grants[0]:
+                raise RuntimeError("RCA persistence grants are incomplete")
 
     def enqueue_trigger(self, incident_ids: list[str]) -> None:
         with self._connect() as conn, conn.transaction():

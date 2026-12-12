@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
@@ -10,6 +11,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
+
+from remediation.plan_schema import ExactTarget
 
 logger = logging.getLogger(__name__)
 
@@ -54,30 +57,35 @@ def _scalar(results: list[dict[str, Any]]) -> float | None:
         return None
 
 
-def snapshot_service(service: str, *, window: str = "5m") -> SLOSnapshot:
+def snapshot_service(service: str, *, window: str = "5m", target: ExactTarget | None = None) -> SLOSnapshot:
     now = datetime.now(timezone.utc).isoformat()
-    svc = service.replace('"', "")
+    svc = json.dumps(service)
+    scope = ""
+    if target and os.getenv("REMEDIATION_PROMETHEUS_SCOPE") != f"{target.cluster}/{target.namespace}":
+        scope = f",k8s_cluster_name={json.dumps(target.cluster)},k8s_namespace_name={json.dumps(target.namespace)}"
+    span_selector = f"service_name={svc}{scope}"
+    http_selector = f"service={svc}{scope}"
     try:
         # Zero-error traffic has no error series; retain a zero numerator.
         err_q = (
-            f'(sum(rate(traces_span_metrics_calls_total{{service_name="{svc}",'
+            f'(sum(rate(traces_span_metrics_calls_total{{{span_selector},'
             f'status_code="STATUS_CODE_ERROR"}}[{window}])) or vector(0)) '
-            f'/ clamp_min(sum(rate(traces_span_metrics_calls_total{{service_name="{svc}"}}[{window}])), 1e-9)'
+            f'/ clamp_min(sum(rate(traces_span_metrics_calls_total{{{span_selector}}}[{window}])), 1e-9)'
         )
         lat_q = (
             f'histogram_quantile(0.99, sum by (le) (rate('
-            f'traces_span_metrics_duration_milliseconds_bucket{{service_name="{svc}"}}[{window}])))'
+            f'traces_span_metrics_duration_milliseconds_bucket{{{span_selector}}}[{window}])))'
         )
         # All-error traffic has no success series; retain a zero numerator.
         ok_q = (
-            f'(sum(rate(traces_span_metrics_calls_total{{service_name="{svc}",'
+            f'(sum(rate(traces_span_metrics_calls_total{{{span_selector},'
             f'status_code!="STATUS_CODE_ERROR"}}[{window}])) or vector(0)) '
-            f'/ clamp_min(sum(rate(traces_span_metrics_calls_total{{service_name="{svc}"}}[{window}])), 1e-9)'
+            f'/ clamp_min(sum(rate(traces_span_metrics_calls_total{{{span_selector}}}[{window}])), 1e-9)'
         )
         fallback_err = (
-            f'(sum(rate(http_server_request_duration_seconds_count{{service="{svc}",'
+            f'(sum(rate(http_server_request_duration_seconds_count{{{http_selector},'
             f'http_response_status_code=~"5.."}}[{window}])) or vector(0)) '
-            f'/ clamp_min(sum(rate(http_server_request_duration_seconds_count{{service="{svc}"}}[{window}])), 1e-9)'
+            f'/ clamp_min(sum(rate(http_server_request_duration_seconds_count{{{http_selector}}}[{window}])), 1e-9)'
         )
         error_rate = _scalar(_instant(err_q))
         if error_rate is None:
@@ -87,7 +95,7 @@ def snapshot_service(service: str, *, window: str = "5m") -> SLOSnapshot:
         # Match the chart's 30s scrape interval; rate() can outlive its source samples.
         source_ages = []
         for metric in ("traces_span_metrics_calls_total", "traces_span_metrics_duration_milliseconds_bucket"):
-            selector = f'{metric}{{service_name="{svc}"}}'
+            selector = f'{metric}{{{span_selector}}}'
             contributors = f'rate({selector}[{window}])'
             timestamps = f'timestamp({selector}) and {contributors}'
             # A disappeared series can still contribute to rate(); require every contributor.

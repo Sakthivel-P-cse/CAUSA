@@ -83,8 +83,7 @@ def api_health(request: Request):
     checks["initialized"] = store is not None
     if store is not None and store._use_pg:
         try:
-            with store._connect() as conn:
-                conn.execute("SELECT 1")
+            store.check_available()
             checks["postgres"] = True
         except Exception:
             checks["postgres"] = False

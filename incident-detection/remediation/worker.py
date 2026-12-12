@@ -88,8 +88,8 @@ def execute_plan(
         set_status(status, result)
         return result
 
-    service = spec.candidate_node
-    pre = snapshot_service(service)
+    service = spec.candidate_node or spec.target.name
+    pre = snapshot_service(service, target=spec.target)
     store.add_event(plan_id, "slo_pre", pre.to_dict())
     pre_eval = evaluate_gates(
         pre,
@@ -98,7 +98,7 @@ def execute_plan(
         success_rate_min=max(0.0, spec.slo_gates.success_rate_min - 0.5),
         require_fresh=spec.slo_gates.require_fresh,
     )
-    if spec.slo_gates.require_fresh and pre_eval.get("verified") is False:
+    if pre_eval.get("verified") is False:
         result = {
             "attempted": False,
             "status": "failed",
@@ -152,7 +152,7 @@ def execute_plan(
         raise RuntimeError(f"worker {worker_id} lost lease before rollback of {plan_id}")
     rb = _dispatch_rollback(plan_row, spec)
     store.add_event(plan_id, "rollback", rb)
-    post = snapshot_service(service)
+    post = snapshot_service(service, target=spec.target)
     store.add_event(plan_id, "slo_post_rollback", post.to_dict())
     apply_result["rollback"] = rb
     apply_result["slo_post"] = post.to_dict()
@@ -211,7 +211,9 @@ def _observe(spec, plan_row: dict[str, Any]) -> dict[str, Any]:
             return {"pass": False, "reason": "argo rollout not healthy", "watch": watched}
     # A full post-action window keeps pre-action samples out of the success decision.
     time.sleep(max(spec.slo_gates.window_seconds, int(os.getenv("REMEDIATION_OBSERVE_SLEEP_S", "15"))))
-    snap = snapshot_service(spec.candidate_node, window=f"{spec.slo_gates.window_seconds}s")
+    snap = snapshot_service(
+        spec.candidate_node or target.name, window=f"{spec.slo_gates.window_seconds}s", target=target,
+    )
     return evaluate_gates(
         snap,
         error_rate_max=spec.slo_gates.error_rate_max,
@@ -259,7 +261,7 @@ def _lease_heartbeat(store, plan_id: str, worker_id: str):
         while not stop.wait(interval):
             try:
                 store.heartbeat(plan_id, worker_id)
-                write_heartbeat()
+                write_heartbeat(ready=True)
             except Exception:
                 logger.exception("lease heartbeat failed for plan %s", plan_id)
                 return
@@ -277,10 +279,13 @@ def _lease_heartbeat(store, plan_id: str, worker_id: str):
         thread.join(timeout=2)
 
 
-def write_heartbeat(path: str | None = None) -> None:
+def write_heartbeat(path: str | None = None, *, ready: bool = False) -> None:
     target = path or os.getenv("REMEDIATION_HEARTBEAT_FILE", "/tmp/causa-worker-heartbeat")
     try:
-        Path(target).write_text(str(time.time()), encoding="utf-8")
+        stamp = str(time.time())
+        Path(target).write_text(stamp, encoding="utf-8")
+        if ready:
+            Path(target + ".ready").write_text(stamp, encoding="utf-8")
     except OSError:
         logger.exception("heartbeat write failed for %s", target)
 
@@ -289,6 +294,8 @@ def main() -> None:
     from runtime.logsetup import configure_logging
 
     configure_logging()
+    heartbeat_file = os.getenv("REMEDIATION_HEARTBEAT_FILE", "/tmp/causa-worker-heartbeat")
+    Path(heartbeat_file + ".ready").unlink(missing_ok=True)
     store = _store()
     wid = _worker_id()
     interval = float(os.getenv("REMEDIATION_WORKER_POLL_S", "5"))
@@ -300,7 +307,9 @@ def main() -> None:
                 logger.info("plan finished status=%s", result.get("status"))
         except Exception:  # noqa: BLE001
             logger.exception("worker loop error")
-        write_heartbeat()
+            write_heartbeat()
+        else:
+            write_heartbeat(ready=True)
         time.sleep(interval)
 
 
