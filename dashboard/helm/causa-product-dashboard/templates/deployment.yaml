@@ -4,6 +4,9 @@
 {{- if and .Values.production (not .Values.database.secret) }}
 {{- fail "production requires an existing database Secret" }}
 {{- end }}
+{{- if and .Values.production (or (not (trim .Values.env.CAUSA_TRUSTED_IDENTITY_HEADER)) (not .Values.networkPolicy.enabled) (not .Values.networkPolicy.allowedIngressNamespaces) (ne .Values.service.type "ClusterIP")) }}
+{{- fail "production requires a trusted proxy identity header, ingress NetworkPolicy with proxy namespaces, and a ClusterIP service" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -56,6 +59,8 @@ spec:
               value: {{ .Values.env.PGUSER | quote }}
             - name: CAUSA_CLUSTER_NAME
               value: {{ .Values.env.CAUSA_CLUSTER_NAME | quote }}
+            - name: CAUSA_TRUSTED_IDENTITY_HEADER
+              value: {{ .Values.env.CAUSA_TRUSTED_IDENTITY_HEADER | quote }}
             - name: PGPASSWORD
               valueFrom:
                 secretKeyRef:

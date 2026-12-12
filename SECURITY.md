@@ -19,6 +19,13 @@ trusted private network and do not expose their ports through a public ingress.
 If a deployment needs untrusted network access, place an authenticating reverse
 proxy or service mesh policy in front of it.
 
+The production dashboard chart requires `env.CAUSA_TRUSTED_IDENTITY_HEADER`
+and a ClusterIP service with ingress NetworkPolicy enabled. Set
+`networkPolicy.allowedIngressNamespaces` to the dedicated proxy namespace.
+Use a CNI that enforces NetworkPolicy, prevent direct access to the dashboard,
+and configure the proxy to strip any client-supplied identity header and set it
+from the authenticated session.
+
 Production startup intentionally fails when remediation Postgres persistence is
 unavailable. The JSON remediation store is permitted only for explicit
 single-process development via `CAUSA_REMEDIATION_ALLOW_FILE_STORE=1`.

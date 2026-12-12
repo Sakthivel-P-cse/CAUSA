@@ -119,12 +119,12 @@ From the repository root:
 cp .env.example .env
 ```
 
-Replace example tokens before starting, and never commit real credentials. The complete reference is [.env.example](.env.example).
+Keep services on a trusted private network and never commit real credentials.
+See the [service access policy](SECURITY.md) and [.env.example](.env.example).
 
 | Variables | Purpose |
 | --- | --- |
-| `TRIGGER_AUTH_TOKEN`, `STAGE2_AUTH_TOKEN` | Webhook authentication; align tokens with the calling and receiving services. |
-| `CAUSA_API_VIEWER_TOKEN`, `CAUSA_REMEDIATION_PROPOSER_TOKEN`, `REMEDIATION_APPROVAL_TOKEN` | Dashboard and remediation access. |
+| `CAUSA_TRUSTED_IDENTITY_HEADER` | Dashboard operator identity from an authenticating reverse proxy. |
 | `PROMETHEUS_URL`, `TEMPO_URL`, `LOKI_URL` | Telemetry backend addresses. |
 | `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` | PostgreSQL connection; separate remediation role settings are also available. |
 | `CAUSA_APP_NAMESPACE`, `CAUSA_PROFILE` | Monitored namespace and profile. |

@@ -19,6 +19,7 @@ env:
   PGDATABASE: causa
   PGUSER: causa_remediator
   CAUSA_CLUSTER_NAME: kind-gcp-demo-test
+  CAUSA_TRUSTED_IDENTITY_HEADER: ""
 resources:
   requests:
     cpu: 50m
