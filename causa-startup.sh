@@ -226,7 +226,6 @@ main() {
   [[ "${START_LOCAL_REMEDIATION_WORKER:-0}" == "1" ]] && echo "  Worker remediation (claims approved plans)"
   echo ""
   echo "PIDs under ${PID_DIR}/  logs under ${LOG_DIR}/"
-  echo "Demo apps: ./microservice-startup.sh"
   echo "Argo canary: ./incident-detection/scripts/install-argo-rollouts.sh"
   echo "Stop local processes: pkill -f 'dashboard.backend.main|remediation.worker|causa/dashboard/frontend.*vite|kubectl -n (prometheus|loki|tempo|postgres|stage2-rca) port-forward'"
 }

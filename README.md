@@ -99,8 +99,7 @@ The ranking score is not automatically a calibrated probability. The repository 
 ├── scripts/                 # Infrastructure and operator helpers
 ├── tests/                   # Root-level dashboard and integration tests
 ├── docs/                    # Readiness and operator guidance
-├── causa-startup.sh         # Local cluster and dashboard startup
-└── microservice-startup.sh  # OpenTelemetry demo startup
+└── causa-startup.sh         # Local cluster and dashboard startup
 ```
 
 ---
@@ -141,10 +140,9 @@ deploying the optional worker with `DEPLOY_REMEDIATION_WORKER=1`.
 
 ```bash
 ./causa-startup.sh
-./microservice-startup.sh
 ```
 
-The first script starts or creates a Kind cluster, deploys the observability stack if needed, installs dashboard dependencies, and starts local processes and port-forwards. It changes the current kubectl context and attempts to stop processes occupying its ports. Open <http://127.0.0.1:5174>; the API defaults to port `8090`, and logs are written under `.run/logs/`. Point your application’s OTLP exporter at the Causa collector, or ensure the monitored cluster already scrapes into this stack. The second script installs the OpenTelemetry demo. `RECREATE_DEMO_NAMESPACE=1` enables a destructive demo namespace reinstall.
+The script starts or creates a Kind cluster, deploys the observability stack if needed, installs dashboard dependencies, and starts local processes and port-forwards. It changes the current kubectl context and attempts to stop processes occupying its ports. Open <http://127.0.0.1:5174>; the API defaults to port `8090`, and logs are written under `.run/logs/`. Point your application’s OTLP exporter at the Causa collector, or ensure the monitored cluster already scrapes into this stack. It does not install a demo application, and this repository has no script for that; deploy the [OpenTelemetry demo](https://opentelemetry.io/docs/demo/) or your own workload separately.
 
 <details>
 <summary>Frontend-only development</summary>
@@ -166,8 +164,9 @@ Vite listens on port `5174` and proxies `/api` to `localhost:8090`.
 cd incident-detection
 python3 -m venv .venv
 .venv/bin/pip install -e '.[dev,trigger]'
-.venv/bin/pip install -r requirements-devc.txt
+.venv/bin/pip install -r requirements-devc.txt -r ../dashboard/backend/requirements.txt
 PYTHONPATH=. .venv/bin/pytest -q tests
+(cd .. && PYTHONPATH=incident-detection:. incident-detection/.venv/bin/pytest -q tests)
 
 cd ../dashboard/frontend
 npm ci
@@ -231,7 +230,6 @@ The ingestion trigger separately exposes `/health` and `/trigger`; see [ingestio
 | Command | Purpose |
 | --- | --- |
 | `./causa-startup.sh` | Start the local stack and dashboard. |
-| `./microservice-startup.sh` | Install or update the OpenTelemetry demo. |
 | `PYTHONPATH=. .venv/bin/python -m eval.runner` | Run fixture evaluation from `incident-detection/`. |
 | `PYTHONPATH=. .venv/bin/python -m remediation.cli --auto-approve` | Print a fixture-based typed plan from `incident-detection/`. |
 | `npm run lint`, `npm test`, `npm run build` | Check and build from `dashboard/frontend/`. |
