@@ -22,7 +22,7 @@ Causa is an observability-driven root-cause analysis system for Kubernetes micro
 | Root-cause analysis | Anomaly detection, topology and influence graphs, isolation, and ranked candidates. |
 | Investigation dashboard | Incident inbox and history, graphs, metrics, logs, traces, and remediation review. |
 | Remediation | Typed proposals, operator approval, and a worker execution path with safety gates. |
-| Evaluation and demos | Golden fixtures, evaluation tooling, an OpenTelemetry demo, and fault examples. |
+| Evaluation and demos | Golden fixtures, evaluation tooling, and fault examples. |
 
 ---
 
@@ -94,7 +94,6 @@ The ranking score is not automatically a calibrated probability. The repository 
 │   ├── eval/                # Evaluation and calibration tooling
 │   └── helm/                # Observability and Causa charts
 ├── dashboard/               # FastAPI backend, React frontend and Helm chart
-├── incidents/               # Incident ingestion resources
 ├── demo-bugs/               # Example faults for demo services
 ├── scripts/                 # Infrastructure and operator helpers
 ├── tests/                   # Root-level dashboard and integration tests
