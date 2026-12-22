@@ -22,7 +22,7 @@ Causa is an observability-driven root-cause analysis system for Kubernetes micro
 | Root-cause analysis | Anomaly detection, topology and influence graphs, isolation, and ranked candidates. |
 | Investigation dashboard | Incident inbox and history, graphs, metrics, logs, traces, and remediation review. |
 | Remediation | Typed proposals, operator approval, and a worker execution path with safety gates. |
-| Evaluation and demos | Golden fixtures, evaluation tooling, and fault examples. |
+| Evaluation and demos | Golden fixtures, evaluation tooling, an OpenTelemetry demo, and fault examples. |
 
 ---
 
@@ -141,7 +141,7 @@ deploying the optional worker with `DEPLOY_REMEDIATION_WORKER=1`.
 ./causa-startup.sh
 ```
 
-The script starts or creates a Kind cluster, deploys the observability stack if needed, installs dashboard dependencies, and starts local processes and port-forwards. It changes the current kubectl context and attempts to stop processes occupying its ports. Open <http://127.0.0.1:5174>; the API defaults to port `8090`, and logs are written under `.run/logs/`. Point your application’s OTLP exporter at the Causa collector, or ensure the monitored cluster already scrapes into this stack. It does not install a demo application, and this repository has no script for that; deploy the [OpenTelemetry demo](https://opentelemetry.io/docs/demo/) or your own workload separately.
+The script starts or creates a Kind cluster, deploys the observability stack if needed, installs dashboard dependencies, and starts local processes and port-forwards. It changes the current kubectl context and attempts to stop processes occupying its ports. Open <http://127.0.0.1:5174>; the API defaults to port `8090`, and logs are written under `.run/logs/`. Point your application’s OTLP exporter at the Causa collector, or ensure the monitored cluster already scrapes into this stack. It does not install a demo application, and this repository has no script for that. To install the OpenTelemetry demo with Causa’s values, follow [the testbed guide](incident-detection/testbed/otel-demo/install.md), or monitor your own workload.
 
 <details>
 <summary>Frontend-only development</summary>
